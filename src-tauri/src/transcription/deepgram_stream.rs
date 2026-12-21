@@ -35,6 +35,38 @@ pub struct TranscriptionResult {
 #[derive(Deserialize)]
 struct DeepgramAlt {
     transcript: String,
+    #[serde(default)]
+    words: Vec<DeepgramWord>,
+}
+
+#[derive(Deserialize)]
+struct DeepgramWord {
+    word: String,
+    punctuated_word: Option<String>,
+    speaker: Option<i32>,
+}
+
+/// Split one result wherever Deepgram heard the speaker change. Its speakers
+/// count from 0 and are only its own guess within this connection; ours count
+/// from 1. Without speaker marks the transcript comes back whole.
+fn speaker_runs(alt: &DeepgramAlt) -> Vec<(Option<i32>, String)> {
+    let mut runs: Vec<(Option<i32>, String)> = Vec::new();
+    for w in &alt.words {
+        let text = w.punctuated_word.as_deref().unwrap_or(&w.word);
+        let who = w.speaker.map(|n| n + 1);
+        match runs.last_mut() {
+            Some((last, line)) if *last == who => {
+                line.push(' ');
+                line.push_str(text);
+            }
+            _ => runs.push((who, text.to_string())),
+        }
+    }
+    if runs.len() < 2 {
+        let who = runs.first().and_then(|r| r.0);
+        return vec![(who, alt.transcript.trim().to_string())];
+    }
+    runs
 }
 
 #[derive(Deserialize)]
@@ -237,6 +269,26 @@ fn spawn_capture_thread(
     })
 }
 
+/// One feed line per speaker. The microphone is the user's own channel.
+fn emit_runs(app: &tauri::AppHandle, device_type: &str, runs: Vec<(Option<i32>, String)>) {
+    for (who, text) in runs {
+        let who = who.filter(|_| device_type == "output");
+        log::info!("[direct-deepgram:{device_type}] {} chars", text.len());
+        let _ = app.emit(
+            "local-transcription",
+            &TranscriptionResult {
+                id: uuid::Uuid::new_v4().to_string(),
+                text,
+                is_final: true,
+                timestamp: Utc::now().to_rfc3339(),
+                device_type: device_type.to_string(),
+                speaker_id: who,
+                speaker_label: who.map(|n| format!("Speaker {n}")),
+            },
+        );
+    }
+}
+
 fn spawn_deepgram_worker_thread(
     app: tauri::AppHandle,
     running: Arc<AtomicBool>,
@@ -257,7 +309,7 @@ fn spawn_deepgram_worker_thread(
         };
 
         rt.block_on(async move {
-            let url = "wss://api.deepgram.com/v1/listen?encoding=linear16&sample_rate=16000&channels=1&interim_results=true&smart_format=true&punctuate=true&endpointing=300&model=nova-2";
+            let url = "wss://api.deepgram.com/v1/listen?encoding=linear16&sample_rate=16000&channels=1&interim_results=true&smart_format=true&punctuate=true&endpointing=300&diarize=true&model=nova-3";
             let mut request = match url.into_client_request() {
                 Ok(req) => req,
                 Err(e) => {
@@ -300,6 +352,7 @@ fn spawn_deepgram_worker_thread(
 
             let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(5));
             let mut pending_text = String::new();
+            let mut pending_runs: Vec<(Option<i32>, String)> = Vec::new();
             let mut pending_updated_at = std::time::Instant::now();
             let mut last_committed_text = String::new();
 
@@ -358,35 +411,22 @@ fn spawn_deepgram_worker_thread(
                             if evt.msg_type.as_deref() != Some("Results") {
                                 continue;
                             }
-                            let transcript = evt
-                                .channel
-                                .as_ref()
-                                .and_then(|c| c.alternatives.first())
-                                .map(|a| a.transcript.trim().to_string())
-                                .unwrap_or_default();
+                            let best = evt.channel.as_ref().and_then(|c| c.alternatives.first());
+                            let transcript = best.map(|a| a.transcript.trim().to_string()).unwrap_or_default();
 
                             if transcript.is_empty() {
                                 continue;
                             }
 
                             pending_text = transcript;
+                            pending_runs = best.map(speaker_runs).unwrap_or_default();
                             pending_updated_at = std::time::Instant::now();
 
                             // `speech_final` is the utterance boundary we want for feed commits.
                             let should_commit = evt.speech_final.unwrap_or(false) || evt.is_final.unwrap_or(false);
                             if should_commit && !pending_text.is_empty() && pending_text != last_committed_text {
                                 let committed = pending_text.clone();
-                                let result = TranscriptionResult {
-                                    id: uuid::Uuid::new_v4().to_string(),
-                                    text: committed.clone(),
-                                    is_final: true,
-                                    timestamp: Utc::now().to_rfc3339(),
-                                    device_type: device_type.to_string(),
-                                    speaker_id: None,
-                                    speaker_label: None,
-                                };
-                                log::info!("[direct-deepgram:{device_type}] {committed}");
-                                let _ = app.emit("local-transcription", &result);
+                                emit_runs(&app, device_type, std::mem::take(&mut pending_runs));
                                 last_committed_text = committed;
                                 pending_text.clear();
                             }
@@ -403,17 +443,7 @@ fn spawn_deepgram_worker_thread(
                             && pending_text != last_committed_text
                         {
                             let committed = pending_text.clone();
-                            let result = TranscriptionResult {
-                                id: uuid::Uuid::new_v4().to_string(),
-                                text: committed.clone(),
-                                is_final: true,
-                                timestamp: Utc::now().to_rfc3339(),
-                                device_type: device_type.to_string(),
-                                speaker_id: None,
-                                speaker_label: None,
-                            };
-                            log::info!("[direct-deepgram:{device_type}] {committed}");
-                            let _ = app.emit("local-transcription", &result);
+                            emit_runs(&app, device_type, std::mem::take(&mut pending_runs));
                             last_committed_text = committed;
                             pending_text.clear();
                         }
@@ -568,3 +598,28 @@ impl Default for DirectDeepgramStreamManager {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alt(words: &[(&str, Option<i32>)]) -> DeepgramAlt {
+        DeepgramAlt {
+            transcript: words.iter().map(|w| w.0).collect::<Vec<_>>().join(" "),
+            words: words
+                .iter()
+                .map(|(w, s)| DeepgramWord { word: w.to_lowercase(), punctuated_word: Some(w.to_string()), speaker: *s })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn one_line_per_speaker() {
+        let runs = speaker_runs(&alt(&[("You", Some(0)), ("late?", Some(0)), ("Traffic.", Some(1))]));
+        assert_eq!(runs, vec![(Some(1), "You late?".into()), (Some(2), "Traffic.".into())]);
+    }
+
+    #[test]
+    fn no_speaker_marks_means_no_claim() {
+        assert_eq!(speaker_runs(&alt(&[("Hello", None), ("there.", None)])), vec![(None, "Hello there.".into())]);
+    }
+}

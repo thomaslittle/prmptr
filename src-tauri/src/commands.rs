@@ -217,6 +217,7 @@ pub async fn start_local_transcription(
     app: tauri::AppHandle,
     stt: LocalSttState<'_>,
     transcript: State<'_, Arc<Mutex<TranscriptBuffer>>>,
+    voices: State<'_, Arc<crate::transcription::voices::VoiceStore>>,
     input_device_name: Option<String>,
     output_device_name: Option<String>,
     model_id: Option<String>,
@@ -224,6 +225,7 @@ pub async fn start_local_transcription(
     mute_input: Option<bool>,
     mute_output: Option<bool>,
     glossary: Option<Vec<String>>,
+    mic_is_me: Option<bool>,
 ) -> Result<(), String> {
     if input_device_name.is_none() && output_device_name.is_none() {
         return Err("Select a microphone or system-audio device in Settings → Capture first.".to_string());
@@ -249,11 +251,12 @@ pub async fn start_local_transcription(
         output_device_name,
         mute_input: mute_input.unwrap_or(false),
         mute_output: mute_output.unwrap_or(false),
+        mic_is_me: mic_is_me.unwrap_or(true),
         ..Default::default()
     };
 
     let mut mgr = stt.lock().await;
-    mgr.start(app, config, engine, transcript.inner().clone())
+    mgr.start(app, config, engine, transcript.inner().clone(), voices.inner().clone())
 }
 
 #[tauri::command]

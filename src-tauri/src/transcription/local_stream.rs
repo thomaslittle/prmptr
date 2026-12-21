@@ -5,7 +5,7 @@ use tauri::Emitter;
 use chrono::Utc;
 
 use crate::transcription::transcript::{TranscriptBuffer, TranscriptEntry};
-use crate::transcription::speaker::SpeakerTracker;
+use crate::transcription::voices::{Attribution, Confidence, VoicePrinter, VoiceStore};
 use crate::transcription::vad::SpeechDetector;
 use crate::transcription::stt_engine::{SttEngine, SAMPLE_RATE};
 
@@ -110,6 +110,8 @@ pub struct LocalSttConfig {
     /// Mute the system loopback (output/"Them") channel.
     #[serde(default)]
     pub mute_output: bool,
+    /// The microphone only hears the user (a headset), not a room.
+    pub mic_is_me: bool,
     pub inference_interval_ms: u64,
 }
 
@@ -120,6 +122,7 @@ impl Default for LocalSttConfig {
             output_device_name: None,
             mute_input: false,
             mute_output: false,
+            mic_is_me: true,
             // Short interval: VAD sees audio quickly and finalize latency stays
             // low. Drain-based reads make interval length loss-free regardless.
             inference_interval_ms: 300,
@@ -136,8 +139,12 @@ pub struct TranscriptionResult {
     pub is_final: bool,
     pub timestamp: String,
     pub device_type: String, // "input" or "output"
+    /// Session voice this line belongs to; empty when we won't say.
     pub speaker_id: Option<i32>,
     pub speaker_label: Option<String>,
+    pub voice: Option<Attribution>,
+    /// Seconds of speech, so the UI can tell a word from a speech.
+    pub speech_secs: f32,
 }
 
 // ──────────────────────────── Linear Resampler ────────────────────────────
@@ -525,40 +532,17 @@ const PREROLL_SAMPLES: usize = 400 * SAMPLE_RATE / 1000;
 /// trims at its probability trigger, which clips soft sentence starts.
 const LEAD_IN_SAMPLES: usize = 600 * SAMPLE_RATE / 1000;
 
-/// Prepend exactly the audio between [start - LEAD_IN, start) from
-/// the rolling history window onto a popped VAD segment. Works regardless
-/// of utterance length because history spans 15s.
-fn combine_segment_with_lead_in(
-    state: &mut DeviceInferState,
-    segment_start_raw: i32,
-    segment_samples: &[f32],
-) -> Vec<f32> {
-    let seg_start = (segment_start_raw.max(0) as u64).min(state.vad_fed_total);
-    let lead_wanted = seg_start.saturating_sub(LEAD_IN_SAMPLES as u64);
-    let history_len = state.recent_history.len() as u64;
-    let history_starts_at = state.vad_fed_total.saturating_sub(history_len);
-    let from = lead_wanted.max(history_starts_at);
-    let to = seg_start;
-    let mut combined =
-        Vec::with_capacity(segment_samples.len() + LEAD_IN_SAMPLES);
-    if to > from {
-        let s = (from - history_starts_at) as usize;
-        let e = (to - history_starts_at) as usize;
-        combined.extend_from_slice(&state.recent_history[s..e]);
+/// Exactly the audio in [start - LEAD_IN, start) from the rolling history.
+/// Works regardless of utterance length because history spans 15s.
+fn lead_in_for(state: &DeviceInferState, segment_start: i32) -> Vec<f32> {
+    let to = (segment_start.max(0) as u64).min(state.vad_fed_total);
+    let history_starts_at = state.vad_fed_total.saturating_sub(state.recent_history.len() as u64);
+    let from = to.saturating_sub(LEAD_IN_SAMPLES as u64).max(history_starts_at);
+    if to <= from {
+        return Vec::new();
     }
-    combined.extend_from_slice(segment_samples);
-    if combined.len() > segment_samples.len() {
-        log::debug!(
-            "[vad] Prepended {}ms of lead-in before segment onset",
-            (combined.len() - segment_samples.len()) * 1000 / SAMPLE_RATE
-        );
-    }
-    combined
+    state.recent_history[(from - history_starts_at) as usize..(to - history_starts_at) as usize].to_vec()
 }
-
-/// Emit an interim partial every N speech cycles so the UI shows progress
-const PARTIAL_EMIT_INTERVAL: u32 = 2;
-const EMIT_PARTIAL_EVENTS: bool = false;
 
 /// Silence duration (time-based, not cycle-based) before finalizing an
 /// utterance via the fallback path.
@@ -568,7 +552,6 @@ const MIN_FALLBACK_FINALIZE_SECS: usize = 1; // avoid tiny accidental finalize
 
 struct DeviceInferState {
     vad: SpeechDetector,
-    speaker_tracker: SpeakerTracker,
     /// Accumulated audio for partial emissions during ongoing speech
     speech_accumulator: Vec<f32>,
     /// Rolling 15s window of ALL fed audio (speech or silence) used for
@@ -588,12 +571,10 @@ struct DeviceInferState {
 impl DeviceInferState {
     fn new(
         vad: SpeechDetector,
-        speaker_tracker: SpeakerTracker,
         initial_watermark: u64,
     ) -> Self {
         Self {
             vad,
-            speaker_tracker,
             speech_accumulator: Vec::new(),
             recent_history: Vec::with_capacity(HISTORY_SAMPLES + SAMPLE_RATE),
             read_watermark: initial_watermark,
@@ -613,6 +594,74 @@ impl DeviceInferState {
         self.speech_cycle_count = 0;
         self.silence_ms = 0;
         self.in_speech = false;
+    }
+}
+
+/// What the microphone is pointed at.
+///
+/// `mic_is_me` is the headset case: whatever the mic hears is the user, no
+/// voice matching involved. Otherwise the mic hears a room and its lines go
+/// through the same voice matching as system audio.
+struct Listener {
+    printer: VoicePrinter,
+    voices: Arc<VoiceStore>,
+    mic_is_me: bool,
+    tx: std::sync::mpsc::Sender<TranscriptionResult>,
+    app: tauri::AppHandle,
+}
+
+impl Listener {
+    /// Transcribe a finished utterance, work out who said it and send it on.
+    /// `context` is audio from just before the utterance, for the speech model
+    /// only: it helps with clipped first words but isn't this speaker's voice.
+    fn finish(
+        &mut self,
+        device_type: &str,
+        id: &str,
+        started_at: Option<String>,
+        context: &[f32],
+        speech: &[f32],
+        engine: &mut SttEngine,
+    ) {
+        let matched = !(device_type == "input" && self.mic_is_me);
+        let cut = if matched { self.printer.find_turn(speech) } else { None };
+        let pieces: Vec<&[f32]> = match cut {
+            Some(at) => vec![&speech[..at], &speech[at..]],
+            None => vec![speech],
+        };
+        let began = started_at
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
+            .map(|t| t.with_timezone(&Utc))
+            .unwrap_or_else(Utc::now);
+        let mut offset = 0usize;
+        for (i, piece) in pieces.iter().enumerate() {
+            let mut audio = if i == 0 { context.to_vec() } else { Vec::new() };
+            audio.extend_from_slice(piece);
+            let at = began + chrono::Duration::milliseconds((offset * 1000 / SAMPLE_RATE) as i64);
+            offset += piece.len();
+            let Some(text) = engine.transcribe(&audio, device_type) else { continue };
+            let line_id = if i == 0 { id.to_string() } else { format!("{id}-{i}") };
+            let secs = piece.len() as f32 / SAMPLE_RATE as f32;
+            let voice = matched.then(|| {
+                let print = self.printer.print(piece);
+                self.voices.with(|b| b.hear(&line_id, print, secs))
+            });
+            let known = voice.as_ref().filter(|v| v.confidence != Confidence::Unsure).and_then(|v| v.voice_id);
+            let _ = self.tx.send(TranscriptionResult {
+                id: line_id,
+                text,
+                is_final: true,
+                timestamp: at.to_rfc3339(),
+                device_type: device_type.to_string(),
+                speaker_id: known,
+                speaker_label: known.map(|n| format!("Speaker {n}")),
+                voice,
+                speech_secs: secs,
+            });
+            if matched {
+                let _ = self.app.emit("voices-changed", self.voices.state());
+            }
+        }
     }
 }
 
@@ -683,6 +732,7 @@ impl LocalSttManager {
         config: LocalSttConfig,
         engine: SttEngine,
         transcript_buffer: Arc<tokio::sync::Mutex<TranscriptBuffer>>,
+        voices: Arc<VoiceStore>,
     ) -> Result<(), String> {
         if self.is_running() {
             return Err("Local transcription already running".to_string());
@@ -707,7 +757,6 @@ impl LocalSttManager {
         let vad_model_path = crate::transcription::model_manager::resolve_vad_model_path(&app)?;
 
         let speaker_model_path = crate::transcription::model_manager::resolve_speaker_model_path(&app)?;
-        let speaker_model_path_str = speaker_model_path.to_string_lossy().to_string();
 
         let running = Arc::new(AtomicBool::new(true));
         self.running = running.clone();
@@ -759,10 +808,12 @@ impl LocalSttManager {
         // is always processed (its ring simply stays empty when muted).
         let has_output = has_output;
 
+        let mic_is_me = config.mic_is_me;
+        let app_voices = app.clone();
         let inference_thread = std::thread::spawn(move || {
             let mut engine = engine;
 
-            // Create per-device VAD + speaker tracker
+            // One VAD per device; voices are shared across both.
             let input_vad = match SpeechDetector::new(&vad_model_path) {
                 Ok(v) => v,
                 Err(e) => {
@@ -770,14 +821,15 @@ impl LocalSttManager {
                     return;
                 }
             };
-            let input_speaker = match SpeakerTracker::new(&speaker_model_path_str) {
-                Ok(s) => s,
+            let printer = match VoicePrinter::new(&speaker_model_path) {
+                Ok(p) => p,
                 Err(e) => {
-                    log::error!("Failed to create input speaker tracker: {e}");
+                    log::error!("{e}");
                     return;
                 }
             };
-            let mut input_state = DeviceInferState::new(input_vad, input_speaker, input_ring.lock().map(|b| b.total_written()).unwrap_or(0));
+            let mut listener = Listener { printer, voices, mic_is_me, tx, app: app_voices };
+            let mut input_state = DeviceInferState::new(input_vad, input_ring.lock().map(|b| b.total_written()).unwrap_or(0));
 
             let mut output_state = if has_output {
                 let output_vad = match SpeechDetector::new(&vad_model_path) {
@@ -787,16 +839,8 @@ impl LocalSttManager {
                         return;
                     }
                 };
-                let output_speaker = match SpeakerTracker::new(&speaker_model_path_str) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        log::error!("Failed to create output speaker tracker: {e}");
-                        return;
-                    }
-                };
                 Some(DeviceInferState::new(
                     output_vad,
-                    output_speaker,
                     output_ring.lock().map(|b| b.total_written()).unwrap_or(0),
                 ))
             } else {
@@ -813,7 +857,7 @@ impl LocalSttManager {
                 ring: &Arc<StdMutex<AudioRingBuffer>>,
                 state: &mut DeviceInferState,
                 engine: &mut SttEngine,
-                tx: &std::sync::mpsc::Sender<TranscriptionResult>,
+                listener: &mut Listener,
                 interval_ms: u64,
                 cycle_count: u64,
             ) {
@@ -910,41 +954,15 @@ impl LocalSttManager {
                 // its probability trigger, clipping soft sentence onsets —
                 // prepend exact lead-in audio from the preroll window.
                 while let Some(segment) = state.vad.pop_segment() {
-                    let audio_secs = segment.samples.len() as f32 / SAMPLE_RATE as f32;
-                    log::debug!("[{device_type}] VAD segment: {audio_secs:.1}s ({} samples)", segment.samples.len());
-                    let combined_audio =
-                        combine_segment_with_lead_in(state, segment.start, &segment.samples);
-
-                    if let Some(text) = engine.transcribe(&combined_audio, device_type) {
-                        // Identify speaker on final segments
-                        let (speaker_id, speaker_label) = state
-                            .speaker_tracker
-                            .identify_speaker(&segment.samples, SAMPLE_RATE as u32)
-                            .map(|r| {
-                                log::debug!(
-                                    "[{device_type}] Speaker: {} (new={})",
-                                    r.speaker_label, r.is_new_speaker
-                                );
-                                (Some(r.speaker_id), Some(r.speaker_label))
-                            })
-                            .unwrap_or((None, None));
-
-                        let timestamp = state.speech_started_at.clone()
-                            .unwrap_or_else(|| Utc::now().to_rfc3339());
-
-                        log::debug!("[{device_type}] Emitting final: text='{}'", text.chars().take(60).collect::<String>());
-
-                        let _ = tx.send(TranscriptionResult {
-                            id: state.current_partial_id.clone(),
-                            text,
-                            is_final: true,
-                            timestamp,
-                            device_type: device_type.to_string(),
-                            speaker_id,
-                            speaker_label,
-                        });
-                    }
-
+                    let lead_in = lead_in_for(state, segment.start);
+                    listener.finish(
+                        device_type,
+                        &state.current_partial_id,
+                        state.speech_started_at.clone(),
+                        &lead_in,
+                        &segment.samples,
+                        engine,
+                    );
                     state.reset_speech();
                 }
 
@@ -956,79 +974,28 @@ impl LocalSttManager {
                 {
                     let speech_secs = state.speech_accumulator.len() / SAMPLE_RATE;
                     if speech_secs >= MIN_FALLBACK_FINALIZE_SECS {
-                        if let Some(text) = engine.transcribe(&state.speech_accumulator, device_type) {
-                            let (speaker_id, speaker_label) = state
-                                .speaker_tracker
-                                .identify_speaker(&state.speech_accumulator, SAMPLE_RATE as u32)
-                                .map(|r| (Some(r.speaker_id), Some(r.speaker_label)))
-                                .unwrap_or((None, None));
-
-                            let timestamp = state
-                                .speech_started_at
-                                .clone()
-                                .unwrap_or_else(|| Utc::now().to_rfc3339());
-
-                            let _ = tx.send(TranscriptionResult {
-                                id: state.current_partial_id.clone(),
-                                text,
-                                is_final: true,
-                                timestamp,
-                                device_type: device_type.to_string(),
-                                speaker_id,
-                                speaker_label,
-                            });
-                        }
+                        listener.finish(
+                            device_type,
+                            &state.current_partial_id,
+                            state.speech_started_at.clone(),
+                            &[],
+                            &state.speech_accumulator,
+                            engine,
+                        );
                     }
                     state.reset_speech();
                 }
 
-                // 4. Periodic partial emissions during ongoing speech
-                if EMIT_PARTIAL_EVENTS
-                    && state.in_speech
-                    && state.speech_cycle_count > 0
-                    && state.speech_cycle_count.is_multiple_of(PARTIAL_EMIT_INTERVAL)
-                    && !state.speech_accumulator.is_empty()
-                {
-                    if let Some(text) = engine.transcribe(&state.speech_accumulator, device_type) {
-                        let timestamp = state.speech_started_at.clone()
-                            .unwrap_or_else(|| Utc::now().to_rfc3339());
-
-                        log::debug!("[{device_type}] Emitting partial: text='{}'", text.chars().take(60).collect::<String>());
-
-                        let _ = tx.send(TranscriptionResult {
-                            id: state.current_partial_id.clone(),
-                            text,
-                            is_final: false,
-                            timestamp,
-                            device_type: device_type.to_string(),
-                            speaker_id: None,
-                            speaker_label: None,
-                        });
-                    }
-                }
-
-                // 5. Force split very long utterances to avoid over-grouping.
+                // 4. Force split very long utterances to avoid over-grouping.
                 if state.speech_accumulator.len() >= MAX_UTTERANCE_SECS * SAMPLE_RATE {
-                    if let Some(text) = engine.transcribe(&state.speech_accumulator, device_type) {
-                        let (speaker_id, speaker_label) = state
-                            .speaker_tracker
-                            .identify_speaker(&state.speech_accumulator, SAMPLE_RATE as u32)
-                            .map(|r| (Some(r.speaker_id), Some(r.speaker_label)))
-                            .unwrap_or((None, None));
-                        let timestamp = state
-                            .speech_started_at
-                            .clone()
-                            .unwrap_or_else(|| Utc::now().to_rfc3339());
-                        let _ = tx.send(TranscriptionResult {
-                            id: state.current_partial_id.clone(),
-                            text,
-                            is_final: true,
-                            timestamp,
-                            device_type: device_type.to_string(),
-                            speaker_id,
-                            speaker_label,
-                        });
-                    }
+                    listener.finish(
+                        device_type,
+                        &state.current_partial_id,
+                        state.speech_started_at.clone(),
+                        &[],
+                        &state.speech_accumulator,
+                        engine,
+                    );
                     // Start a fresh utterance while capture continues.
                     state.current_partial_id = uuid::Uuid::new_v4().to_string();
                     state.speech_started_at = Some(Utc::now().to_rfc3339());
@@ -1049,11 +1016,11 @@ impl LocalSttManager {
                 cycle_count += 1;
 
                 // Process input device
-                process_device("input", &input_ring, &mut input_state, &mut engine, &tx, interval_ms, cycle_count);
+                process_device("input", &input_ring, &mut input_state, &mut engine, &mut listener, interval_ms, cycle_count);
 
                 // Process output device
                 if let Some(ref mut out_state) = output_state {
-                    process_device("output", &output_ring, out_state, &mut engine, &tx, interval_ms, cycle_count);
+                    process_device("output", &output_ring, out_state, &mut engine, &mut listener, interval_ms, cycle_count);
                 }
             }
 
@@ -1063,26 +1030,16 @@ impl LocalSttManager {
             {
                 state.vad.flush();
                 while let Some(segment) = state.vad.pop_segment() {
-                    let combined_audio =
-                        combine_segment_with_lead_in(state, segment.start, &segment.samples);
-                    if let Some(text) = engine.transcribe(&combined_audio, device_type) {
-                        let (speaker_id, speaker_label) = state
-                            .speaker_tracker
-                            .identify_speaker(&segment.samples, SAMPLE_RATE as u32)
-                            .map(|r| (Some(r.speaker_id), Some(r.speaker_label)))
-                            .unwrap_or((None, None));
-                        let timestamp = state.speech_started_at.clone()
-                            .unwrap_or_else(|| Utc::now().to_rfc3339());
-                        let _ = tx.send(TranscriptionResult {
-                            id: state.current_partial_id.clone(),
-                            text,
-                            is_final: true,
-                            timestamp,
-                            device_type: device_type.to_string(),
-                            speaker_id,
-                            speaker_label,
-                        });
-                    }
+                    let lead_in = lead_in_for(state, segment.start);
+                    listener.finish(
+                        device_type,
+                        &state.current_partial_id,
+                        state.speech_started_at.clone(),
+                        &lead_in,
+                        &segment.samples,
+                        &mut engine,
+                    );
+                    state.reset_speech();
                 }
             }
 
@@ -1133,15 +1090,9 @@ impl LocalSttManager {
 
                 match rx.recv_timeout(std::time::Duration::from_millis(100)) {
                     Ok(result) => {
-                        let one_line = result.text.replace('\n', " ");
-                        log::info!(
-                            "[rt-local-transcription] id={} final={} device={} ts={} text=\"{}\"",
-                            result.id,
-                            result.is_final,
-                            result.device_type,
-                            result.timestamp,
-                            one_line
-                        );
+                        // Never the words themselves: a log is not the place
+                        // for what people said.
+                        log::info!("[local] {} line, {} chars", result.device_type, result.text.chars().count());
                         let _ = app_handle.emit("local-transcription", &result);
 
                         if result.is_final {

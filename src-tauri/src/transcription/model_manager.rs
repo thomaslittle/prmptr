@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 /// Silero VAD v6.2 (GGUF, run by transcribe.cpp) — bundled, 1.2 MB.
 const VAD_MODEL_FILENAME: &str = "silero-vad-v6.2-F32.gguf";
-const SPEAKER_MODEL_FILENAME: &str = "nemo_en_speakerverification_speakernet.onnx";
+const SPEAKER_MODEL_FILENAME: &str = "wespeaker-en-voxceleb-campp.onnx";
 
 /// Model used when the user has never picked one.
 pub const DEFAULT_STT_MODEL_ID: &str = "parakeet-unified-en";
@@ -51,7 +51,7 @@ pub const STT_MODELS: &[SttModelSpec] = &[
     SttModelSpec {
         id: "parakeet-unified-en",
         name: "Parakeet Unified (English)",
-        description: "Recommended — best English accuracy, punctuated, fast on any CPU",
+        description: "Our pick for English. Adds punctuation and runs fast on any CPU",
         languages: "English",
         language_hint: Some("en"),
         filename: "parakeet-unified-en-0.6b-Q8_0.gguf",
