@@ -27,6 +27,7 @@
 - What people said was being written to the app's log. It isn't any more.
 - Looking for AI apps no longer holds up answers. It could take 10 to 20 seconds.
 - One-off requests to an AI app close their session when they finish.
+- Building from source works again on current Rust versions.
 - At the smallest window size the Stop button could fall off the edge.
 
 ## 0.2.2 — 2026-11-02
