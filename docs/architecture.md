@@ -21,6 +21,7 @@ the Rust backend and is reached through narrow Tauri commands.
 │  transcription/local_stream  cpal capture (mic +  │
 │     WASAPI loopback) → vad (Silero v6.2) →        │
 │     stt_engine (transcribe.cpp: Parakeet, …)      │
+│  transcription/voices  who said what, saved ppl │
 │  transcription/deepgram_stream  cloud option      │
 │  transcription/model_manager  pinned GGUF catalog │
 │  local_ai   OriginLM (Claude Code, Codex, …)      │
@@ -60,8 +61,29 @@ the Rust backend and is reached through narrow Tauri commands.
    SHA-256. Downloads stream to `<file>.part`, are hashed, then renamed into
    place; a size-mismatched file is never treated as installed. Legacy
    whisper.cpp / Moonshine-ONNX files from older versions are removed at start.
+4b. **Voices**: `transcription/voices.rs` prints each utterance with WeSpeaker
+   CAM++ (bundled, 29 MB, through sherpa-onnx), splits it if the speaker changes
+   partway, and matches it against the voices heard this session. `VoiceBook` is
+   a plain state machine with unit tests. Corrections retrain the voice and
+   re-judge earlier lines. See [listening.md](listening.md).
 5. **Events** — finals are emitted as `local-transcription`; a dead worker
    emits `local-transcription-status` so the UI leaves its running state.
+
+## The Room
+
+`components/room/` is the view, `lib/room/` is the thinking.
+
+- `team.ts` builds the prompts, runs Gut and Memory together, then Mouth. Replies
+  use short tags instead of JSON, so a half-broken answer still parses. It also
+  checks lines for chatbot phrases and leaked private notes.
+- `clock.ts` is plain code, no model. `models.ts` picks a quick model for the
+  listeners and the user's own choice for Mouth.
+- `bot-import.ts` turns markdown persona files into editable traits. Secrets are
+  dropped first, before anything else looks at the line.
+- `room-store` keeps choices. `team-store` runs one read at a time and gives up
+  after 45 seconds. `voices-store` mirrors the Rust voice book.
+- The Analysis view stays mounted underneath so capture and shortcuts keep one
+  owner. Its automatic triggers are off while the Room is showing.
 
 GPU: the default build is CPU-only (Parakeet is >15× real time on a desktop
 CPU). `--features vulkan` (needs the Vulkan SDK) or `--features cuda` enable GPU
@@ -151,4 +173,5 @@ ONNX Runtime install.
 | UI end-to-end (production bundle, faked Rust) | `npm run build && npm run test:e2e` |
 | Rust unit | `npm run test:rust` |
 | Real speech pipeline | `PRMPTR_TEST_MODELS=<dir> cargo test --test real_audio` |
+| Voices on real recordings | `PRMPTR_TEST_TALKS=<dir> cargo test --test real_voices` |
 | Real desktop app | build with `e2e/support/tauri.cdp.conf.json`, launch, `node e2e/real-app/smoke.mjs` |

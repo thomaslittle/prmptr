@@ -15,9 +15,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-    title: "PRMPTR — Your Conversation Copilot",
+    title: "PRMPTR: somebody on your side, in your ear",
     description:
-        "PRMPTR listens to your mic and system audio, transcribes on-device, and surfaces the right line before the moment passes. Local first, open source, yours to extend.",
+        "prmptr hears everyone in the room, keeps track of who said what, and helps you say the right thing in your own words.",
 };
 
 export default function LandingLayout({

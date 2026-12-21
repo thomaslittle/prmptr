@@ -1,44 +1,39 @@
-# Third-Party Components & Model Licenses
+# Third-party parts and their licences
 
-PRMPTR is MIT-licensed, but bundles/downloads components with their own
-licenses. If you redistribute builds, review this list.
+prmptr is MIT licensed. It ships with, or downloads, parts that have their own
+licences. If you pass on a build, check this list.
 
 ## Speech models
 
-| Component | License | Notes |
+| Model | How it arrives | Licence |
 |---|---|---|
-| Whisper (OpenAI) | MIT | Model weights via [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp); inference through [whisper-rs](https://github.com/twebber/whisper-rs) (MIT) |
-| Moonshine (Moonshine AI) | MIT | English base model, int8 ONNX from [k2-fsa/sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-| Silero VAD | MIT | Voice activity detection |
+| Silero VAD v6.2 | Bundled | MIT |
+| [WeSpeaker CAM++, VoxCeleb](https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus) | Bundled, as the ONNX file from the sherpa-onnx releases | Tagged Apache-2.0. WeSpeaker also says its models follow the licence of their training data, which for VoxCeleb is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit: the WeSpeaker authors and VoxCeleb (Nagrani, Chung, Xie, Zisserman) |
+| Parakeet, Whisper, Moonshine | Downloaded when you pick one | See each model's page, linked from `src-tauri/src/transcription/model_manager.rs` |
 
-## Rust crates
+## Rust
 
-| Crate | License | Use |
+| Crate | Licence | For |
 |---|---|---|
-| Tauri v2 | MIT/Apache-2.0 | App framework |
-| whisper-rs / whisper.cpp | MIT | Local STT |
-| sherpa-rs / sherpa-onnx | Apache-2.0 | Moonshine/VAD/speaker ID/Kokoro TTS |
-| cpal | Apache-2.0/MIT | Audio capture |
-| reqwest, tokio, serde, etc. | MIT/Apache-2.0 | Standard stack |
+| Tauri 2 | MIT or Apache-2.0 | The app |
+| transcribe.cpp | MIT | Speech to text |
+| sherpa-rs, sherpa-onnx | Apache-2.0 | Voices and Kokoro speech |
+| cpal | Apache-2.0 | Sound capture |
 
-`cargo license` inside `src-tauri/` gives the full dependency list.
+`cargo license` in `src-tauri/` lists everything.
 
-## Frontend packages
+## Web
 
-Next.js, React, Tauri API/plugins, Dexie, Zustand, TanStack Query, TipTap,
-react-markdown — all MIT or equivalent permissive; see `package.json` and
-their respective repos.
+Next.js, React, Dexie, Zustand, TanStack Query, TipTap and react-markdown are MIT
+or similar. Phosphor Icons is MIT. The full list is in `package.json`.
 
-## External services (opt-in only)
+## Test recordings
 
-- **OpenCode Zen**, Deepgram, Anthropic, OpenAI, Groq, Cerebras — cloud APIs
-  used only when you configure keys for them. Your usage is governed by each
-  provider's terms.
+The voice tests in `docs/listening.md` used
+[LibriSpeech](https://www.openslr.org/12) (CC BY 4.0). None of it is in this repo.
 
-## Privacy-relevant model notes
+## Services you can switch on
 
-Some Zen free-tier models operate under data-collection or zero-retention
-policies during their free period (documented in
-[OpenCode Zen's docs](https://opencode.ai/docs/zen/#privacy)). The app shows
-these models with a "free" label; choose paid/local options if that matters
-for your threat model.
+Deepgram, Anthropic, OpenAI, Groq, Cerebras and OpenCode Zen are only used if you
+add a key, and their terms apply. Some free OpenCode Zen models keep what you
+send them. [Their page](https://opencode.ai/docs/zen/#privacy) says which.

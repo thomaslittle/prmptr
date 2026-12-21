@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### The Room
+
+- A new main view. Everyone who speaks gets a column, and beside them you get a
+  read on the moment and a line to say, text or paste as a prompt.
+- Five listeners with a job each: Ears, Gut, Memory, Clock and Mouth.
+- Five personas, or describe your own, or import a bot from its markdown files.
+- A setup page, three practice scenes, and a check that you've told people
+  before it listens for the first time.
+- The old view is still there, under Analysis.
+
+### Voices
+
+- Lines are now sure, probably or not sure. Before, prmptr always picked someone
+  or started a new speaker.
+- Tap a line to say who it was. Save a voice for next time if that person agrees.
+- The voice model is now WeSpeaker CAM++ instead of SpeakerNet. In our tests, the
+  share of confident lines pinned on the wrong person fell from 2.23% to 0.03%.
+  [How we tested](docs/listening.md).
+- Deepgram lines are split by speaker. Not yet tried against the live service.
+
+### Fixed
+
+- What people said was being written to the app's log. It isn't any more.
+- Looking for AI apps no longer holds up answers. It could take 10 to 20 seconds.
+- One-off requests to an AI app close their session when they finish.
+- At the smallest window size the Stop button could fall off the edge.
+
 ## 0.2.2 — 2026-11-02
 
 ### Linux launch diagnostics
