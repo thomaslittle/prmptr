@@ -1,3 +1,5 @@
+import type { Attribution } from "@/lib/room/types";
+
 // ============================================================
 // LLM Types
 // ============================================================
@@ -129,6 +131,8 @@ export interface ResponseEntry {
     type?: "analysis" | "chat";
     userMessage?: string;
     screenshotDataUrl?: string;
+    /** Just the words to say, when the entry holds more than that. */
+    spoken?: string;
 }
 
 export interface SessionSummary {
@@ -155,6 +159,8 @@ export interface FeedItem {
     speakerLabel?: string;
     deviceType?: "input" | "output";
     isFinal?: boolean;
+    /** Voice matching for this line, when there was any. */
+    voice?: Attribution;
 }
 
 // ============================================================

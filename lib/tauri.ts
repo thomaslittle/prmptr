@@ -7,6 +7,7 @@
  * or throw a clear "requires the desktop app" error.
  */
 
+import type { Attribution, SavedPerson, VoicesState } from "./room/types";
 import { isTauri } from "./runtime";
 
 export { isTauri };
@@ -145,6 +146,8 @@ export async function startLocalTranscription(options: {
     muteOutput?: boolean;
     /** Glossary lines (`Term` or `Term = mishearing, …`). */
     glossary?: string[];
+    /** The microphone only hears the user. False when it's picking up a room. */
+    micIsMe?: boolean;
 }): Promise<void> {
     requireDesktop("Local transcription");
     return call("start_local_transcription", {
@@ -155,6 +158,7 @@ export async function startLocalTranscription(options: {
         muteInput: options.muteInput ?? false,
         muteOutput: options.muteOutput ?? false,
         glossary: options.glossary ?? [],
+        micIsMe: options.micIsMe ?? true,
     });
 }
 
@@ -218,6 +222,8 @@ export interface LocalTranscriptionEvent {
     device_type: "input" | "output";
     speaker_id: number | null;
     speaker_label: string | null;
+    /** Voice matching for this line. Missing for the user's own mic and Deepgram. */
+    voice?: Attribution | null;
 }
 
 export function onLocalTranscription(callback: (result: LocalTranscriptionEvent) => void): Promise<UnlistenFn> {
@@ -233,6 +239,63 @@ export function onLocalTranscriptionStatus(
     callback: (status: { mode: "local-whisper" | "direct-deepgram"; running: boolean; error?: string }) => void
 ): Promise<UnlistenFn> {
     return subscribe("local-transcription-status", callback);
+}
+
+// ─── Voices ───
+//
+// Who's who, worked out in Rust from voiceprints that never cross this bridge.
+
+const NO_VOICES: VoicesState = { voices: [], lines: [] };
+
+export async function getVoices(): Promise<VoicesState> {
+    if (!isTauri()) return NO_VOICES;
+    return call("voices_state");
+}
+
+/** Forget this session's voices. People saved with their agreement stay. */
+export async function newVoicesSession(): Promise<VoicesState> {
+    if (!isTauri()) return NO_VOICES;
+    return call("voices_new_session");
+}
+
+/** Say who a line really was. `null` means somebody new. */
+export async function correctLine(lineId: string, voiceId: number | null): Promise<VoicesState> {
+    requireDesktop("Fixing voices");
+    return call("voices_correct_line", { lineId, voiceId });
+}
+
+export async function describeVoice(
+    voiceId: number,
+    details: { name: string; relation: string; notes: string; isMe: boolean }
+): Promise<VoicesState> {
+    requireDesktop("Naming voices");
+    return call("voices_describe", { voiceId, ...details });
+}
+
+/** Answer "is this the Danny you saved?" */
+export async function answerVoiceSuggestion(voiceId: number, personId: string, yes: boolean): Promise<VoicesState> {
+    requireDesktop("Recognising voices");
+    return call("voices_answer", { voiceId, personId, yes });
+}
+
+export async function rememberVoice(voiceId: number, agreed: boolean): Promise<VoicesState> {
+    requireDesktop("Remembering voices");
+    return call("voices_remember", { voiceId, agreed });
+}
+
+export async function listPeople(): Promise<SavedPerson[]> {
+    if (!isTauri()) return [];
+    return call("people_list");
+}
+
+/** Delete one saved voiceprint, or all of them with `null`. */
+export async function forgetPeople(personId: string | null): Promise<SavedPerson[]> {
+    requireDesktop("Forgetting voices");
+    return call("people_forget", { personId });
+}
+
+export function onVoicesChanged(handler: (state: VoicesState) => void): Promise<UnlistenFn> {
+    return subscribe("voices-changed", handler);
 }
 
 // ─── Deepgram (cloud) transcription ───
@@ -338,6 +401,8 @@ export interface LocalAiCompleteParams {
     instructions?: string | null;
     requestId: string;
     imageDataUrl?: string | null;
+    /** Ask for the least thinking the model allows. */
+    quick?: boolean;
 }
 
 /** Scan installed AI apps and list their models (spawns metadata probes — cache it). */
@@ -371,6 +436,7 @@ export async function localAiComplete(
         imageDataUrl: params.imageDataUrl ?? null,
         conversationId: params.conversationId ?? null,
         instructions: params.instructions ?? null,
+        quick: params.quick ?? false,
     });
 }
 

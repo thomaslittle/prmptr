@@ -3,6 +3,7 @@
 import { memo, useRef, useEffect, useState } from "react";
 import { FeedItem } from "@/lib/types";
 import { useSpeakerAliasStore } from "@/lib/stores/speaker-alias-store";
+import { useVoicesStore } from "@/lib/stores/voices-store";
 import { Waveform, Monitor, Microphone, CaretLeft } from "@phosphor-icons/react";
 import { Empty, EmptyMedia, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 
@@ -24,7 +25,7 @@ function sourceMatchesDevice(source: string, device?: string): boolean {
 
 const SPEAKER_COLORS = [
     "text-blue-400",
-    "text-violet-400",
+    "text-teal-400",
     "text-amber-400",
     "text-emerald-400",
     "text-rose-400",
@@ -196,7 +197,10 @@ export default memo(function LiveFeed({
                                                     defaultLabel={defaultLabel}
                                                     className={color}
                                                     onSave={(value) => {
-                                                        setSpeakerAlias(speakerId, value);
+                                                        const voices = useVoicesStore.getState();
+                                                        const voice = item.voice && voices.voices.find((v) => v.id === speakerId);
+                                                        if (voice) void voices.describe(speakerId, { name: value.trim(), relation: voice.relation, notes: voice.notes, isMe: voice.isMe }).catch(() => {});
+                                                        else setSpeakerAlias(speakerId, value);
                                                         setEditingItemId(null);
                                                     }}
                                                     onCancel={() => setEditingItemId(null)}

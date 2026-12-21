@@ -1,4 +1,5 @@
 import { test as base, expect, type Page, type Route } from "@playwright/test";
+import { roomStorage } from "./seed";
 import { DEFAULT_CONFIG, installFakeBackend, type FakeBackendConfig } from "./fake-backend";
 
 export { expect };
@@ -8,6 +9,8 @@ type Recorded = { cmd: string; args: Record<string, unknown> };
 export interface Backend {
     /** Push a backend → UI event (e.g. a transcript line). */
     emit(event: string, payload: unknown): Promise<void>;
+    /** Somebody finishes a sentence: voice matching plus the transcript line. */
+    hear(id: string, text: string, who: { voice?: number; maybe?: number; confidence: "sure" | "likely" | "unsure"; suggested?: { personId: string; name: string }; secs?: number }): Promise<void>;
     /** Commands the UI invoked (optionally filtered). */
     calls(cmd?: string): Promise<Recorded[]>;
     state(): Promise<{
@@ -34,6 +37,8 @@ export const test = base.extend<Options & { backend: Backend; app: Page }>({
         await use({
             emit: (event, payload) =>
                 page.evaluate(([e, p]) => (window as unknown as { __e2e: { emit: (e: string, p: unknown) => void } }).__e2e.emit(e as string, p), [event, payload] as const),
+            hear: (id, text, who) =>
+                page.evaluate(([i, t, w]) => (window as unknown as { __e2e: { hear: (i: string, t: string, w: unknown) => void } }).__e2e.hear(i, t, w), [id, text, who] as const),
             calls: (cmd) =>
                 page.evaluate((c) => (window as unknown as { __e2e: { calls: (c?: string) => Recorded[] } }).__e2e.calls(c ?? undefined), cmd ?? null),
             state: () => page.evaluate(() => (window as unknown as { __e2e: { state: () => never } }).__e2e.state()),
@@ -48,7 +53,7 @@ export const test = base.extend<Options & { backend: Backend; app: Page }>({
             for (const [key, value] of Object.entries(entries)) {
                 localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
             }
-        }, storage);
+        }, { ...roomStorage(), ...storage });
         // Nothing may leave the machine unless a test explicitly allows it.
         await page.route(/^https?:\/\/(?!127\.0\.0\.1:43120)/, (route) =>
             route.abort("blockedbyclient")

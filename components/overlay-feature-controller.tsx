@@ -296,9 +296,9 @@ export default function OverlayFeatureController() {
     const platform = capabilities?.platform ?? "desktop";
 
     return (
-        <div className="fixed bottom-3 right-3 z-[90] flex max-w-[360px] flex-col items-end gap-1">
+        <div className="fixed bottom-0 right-2 z-[90] flex max-w-[360px] flex-col items-end gap-1">
             {expanded && preferences.enabled && (
-                <div className="w-[320px] rounded-lg border border-border/80 bg-background/95 p-3 shadow-xl backdrop-blur-md">
+                <div className="w-[320px] border border-border bg-popover p-3 shadow-md">
                     <div className="mb-3 flex items-center justify-between">
                         <span className="text-[11px] font-semibold text-foreground/80">Overlay</span>
                         <span className="text-[9px] text-muted-foreground/60">{platform} · {visible ? "visible" : "hidden"}</span>
@@ -337,7 +337,7 @@ export default function OverlayFeatureController() {
                     {lastError && <div className="mt-2 rounded border border-destructive/30 bg-destructive/5 p-2 text-[9px] text-destructive">{lastError}</div>}
                 </div>
             )}
-            <div className="flex items-center gap-1 rounded-md border border-border/80 bg-background/90 p-1 shadow-lg backdrop-blur-md">
+            <div className="flex h-7 items-center gap-1">
                 <button type="button" onClick={toggleFeature} className={`rounded px-2 py-1 text-[10px] font-medium transition-colors ${preferences.enabled ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted"}`} title={lastError ?? "Optional always-on-top PRMPTR response overlay"}>
                     <span className={`mr-1 inline-block size-1.5 rounded-full ${preferences.enabled ? "bg-emerald-400" : "bg-muted-foreground/40"}`} />Overlay {preferences.enabled ? "on" : "off"}
                 </button>

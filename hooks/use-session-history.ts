@@ -140,6 +140,8 @@ export function useSessionHistory() {
                     source: f.source,
                     windowName: f.windowName,
                     speaker: f.speaker,
+                    speakerLabel: f.speakerLabel,
+                    voice: f.voice,
                     deviceType: f.deviceType,
                     isFinal: f.isFinal,
                 })),
@@ -183,6 +185,8 @@ export function useSessionHistory() {
                             source: item.source,
                             windowName: item.windowName,
                             speaker: item.speaker,
+                            speakerLabel: item.speakerLabel,
+                            voice: item.voice,
                             deviceType: item.deviceType,
                             isFinal: item.isFinal,
                         }))
