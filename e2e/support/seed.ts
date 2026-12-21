@@ -33,3 +33,8 @@ export function sessionStorageFor(seed: SessionSeed): Record<string, unknown> {
 export function settingsStorage(settings: Record<string, unknown>): Record<string, unknown> {
     return { "prmptr-settings": { state: { settings }, version: 0 } };
 }
+
+/** Past the setup page. Defaults to the Analysis view, where the older specs live. */
+export function roomStorage(room: Record<string, unknown> = {}): Record<string, unknown> {
+    return { "prmptr-room": { state: { view: "analysis", setUp: true, agreedAt: "2026-01-01T00:00:00Z", ...room }, version: 0 } };
+}

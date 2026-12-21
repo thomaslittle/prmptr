@@ -26,7 +26,8 @@
         "minWidth": 700,
         "minHeight": 500,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "dragDropEnabled": false
       }
     ],
     "trayIcon": {
@@ -46,7 +47,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "models/nemo_en_speakerverification_speakernet.onnx": "models/nemo_en_speakerverification_speakernet.onnx",
+      "models/wespeaker-en-voxceleb-campp.onnx": "models/wespeaker-en-voxceleb-campp.onnx",
       "../templates/*.toml": "templates/",
       "models/silero-vad-v6.2-F32.gguf": "models/silero-vad-v6.2-F32.gguf"
     }

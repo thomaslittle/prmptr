@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { onLocalTranscription } from "@/lib/tauri";
 import { applySpeakerAliases, useSpeakerAliasStore } from "@/lib/stores/speaker-alias-store";
+import { applyVoices } from "@/lib/room/lines";
+import { useVoicesStore } from "@/lib/stores/voices-store";
 import type { FeedItem } from "@/lib/types";
 
 export function useLocalTranscription() {
@@ -21,16 +23,6 @@ export function useLocalTranscription() {
                     return prev;
                 }
 
-                // Helps compare backend realtime transcript logs vs what the feed renders.
-                console.log("[feed-local-transcription]", {
-                    id: result.id,
-                    final: result.is_final,
-                    device: result.device_type,
-                    speakerId: result.speaker_id,
-                    timestamp: result.timestamp,
-                    text: result.text,
-                });
-
                 const feedItem: FeedItem = {
                     id: result.id,
                     type: "audio",
@@ -43,6 +35,7 @@ export function useLocalTranscription() {
                     // ([THEM: Speaker 2]); user aliases are applied on top.
                     speaker: result.speaker_id ?? undefined,
                     speakerLabel: result.speaker_label?.trim() || undefined,
+                    voice: result.voice ?? undefined,
                 };
 
                 // Stable native ids are revision keys: take every mutable
@@ -62,7 +55,12 @@ export function useLocalTranscription() {
         return () => unlisten?.();
     }, []);
 
-    const items = useMemo(() => applySpeakerAliases(rawItems, aliases), [rawItems, aliases]);
+    const voices = useVoicesStore((state) => state.voices);
+    const lines = useVoicesStore((state) => state.lines);
+    const items = useMemo(
+        () => applyVoices(applySpeakerAliases(rawItems, aliases), { voices, lines }),
+        [rawItems, aliases, voices, lines]
+    );
 
     // A new session starts a new speaker numbering, so names don't carry over.
     const clear = useCallback(() => {

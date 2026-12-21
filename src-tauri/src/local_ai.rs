@@ -72,7 +72,7 @@ impl HeldSession {
 
 struct Inner {
     _kit: Kit,
-    client: EmbeddedClient,
+    client: Arc<EmbeddedClient>,
     workspace: PathBuf,
     granted: BTreeSet<String>,
     /// requestId → (sessionId, turnId) for cancellation.
@@ -84,6 +84,8 @@ struct Inner {
 #[derive(Default)]
 pub struct LocalAi {
     inner: Mutex<Option<Inner>>,
+    /// One look for AI apps at a time.
+    scanning: Mutex<()>,
 }
 
 #[derive(Clone, Serialize)]
@@ -318,7 +320,7 @@ impl LocalAi {
                 probe_provider_ids: PROVIDERS.iter().map(|p| p.to_string()).collect(),
                 ..ClientPolicy::passive()
             };
-            let client = kit.connect("prmptr", policy).map_err(err)?;
+            let client = Arc::new(kit.connect("prmptr", policy).map_err(err)?);
             *guard = Some(Inner {
                 _kit: kit,
                 client,
@@ -334,20 +336,42 @@ impl LocalAi {
 
 #[tauri::command]
 pub async fn local_ai_models(app: tauri::AppHandle, state: tauri::State<'_, LocalAi>) -> Result<Vec<LocalAiModel>, String> {
-    let guard = state.ensure(&app).await?;
-    let inner = guard.as_ref().expect("initialized");
-    let scanned = inner.client.scan().await.map_err(err)?;
+    // Looking for AI apps takes ten seconds or more. Hold only the scan lock
+    // for that long, so somebody waiting on an answer isn't stuck behind it.
+    let _one_scan = state.scanning.lock().await;
+    let client = state.ensure(&app).await?.as_ref().expect("initialized").client.clone();
+    let scanned = client.scan().await.map_err(err)?;
     // Metadata probes list each connection's live model catalog; a failing
     // probe (logged out, client missing) just yields no models for it.
     let mut last = scanned.clone();
     for connection in scanned.connections.iter().filter(|c| PROVIDERS.contains(&c.provider_id.as_str())) {
-        match inner.client.probe(&connection.id).await {
+        match client.probe(&connection.id).await {
             Ok(snapshot) => last = snapshot,
             Err(e) => log::info!("[local-ai] probe {} skipped: {e}", connection.provider_id),
         }
     }
     let value = serde_json::to_value(&last).map_err(err)?;
     Ok(models_from_snapshot(&value))
+}
+
+/// Ask a model to think as little as it lets us, for turns where somebody is
+/// standing there waiting. Models without the setting are left alone.
+fn least_effort(snapshot: &Value, wanted: &LocalAiSelection) -> BTreeMap<String, Value> {
+    let model = snapshot["models"].as_array().and_then(|models| {
+        models.iter().find(|m| m["id"] == wanted.model_id.as_str() && m["routeId"] == wanted.route_id.as_str())
+    });
+    let options = model.and_then(|m| m["options"].as_array()).cloned().unwrap_or_default();
+    options
+        .iter()
+        .filter(|o| matches!(o["id"].as_str(), Some("reasoningEffort" | "effort")))
+        .filter_map(|o| {
+            let choices = o["control"]["choices"].as_array()?;
+            let pick = ["low", "minimal"].into_iter().find(|want| {
+                choices.iter().any(|c| c["value"] == *want && c["disabledReason"].is_null())
+            })?;
+            Some((o["id"].as_str()?.to_string(), json!(pick)))
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -361,12 +385,14 @@ pub async fn local_ai_complete(
     image_data_url: Option<String>,
     conversation_id: Option<String>,
     instructions: Option<String>,
+    quick: Option<bool>,
 ) -> Result<String, String> {
     if prompt.trim().is_empty() {
         return Err("Empty prompt".into());
     }
+    let began = std::time::Instant::now();
     let wanted = selection;
-    let selection = Selection {
+    let mut selection = Selection {
         route_id: wanted.route_id.clone(),
         model_id: wanted.model_id.clone(),
         revision: wanted.revision.clone(),
@@ -375,20 +401,24 @@ pub async fn local_ai_complete(
 
     // Setup under the lock; the long-running turn polls without holding it
     // so cancellation and other requests stay responsive.
+    let one_off;
     let (session_id, conversation, mut cursor) = {
         let mut guard = state.ensure(&app).await?;
         let inner = guard.as_mut().expect("initialized");
+        let snapshot = serde_json::to_value(inner.client.snapshot().await.map_err(err)?).map_err(err)?;
+        if quick.unwrap_or(false) {
+            selection.options = least_effort(&snapshot, &wanted);
+        }
         inner
             .client
             .request::<Value>("selection.validate", json!({ "selection": selection }))
             .await
             .map_err(err)?;
-        let snapshot = serde_json::to_value(inner.client.snapshot().await.map_err(err)?).map_err(err)?;
         let connection_id = snapshot["routes"]
             .as_array()
             .and_then(|routes| routes.iter().find(|r| r["id"] == selection.route_id.as_str()))
             .and_then(|r| r["connectionId"].as_str())
-            .ok_or("That model is no longer available — refresh the model list")?
+            .ok_or("That model is no longer available. Refresh the model list")?
             .to_string();
         if !inner.granted.contains(&connection_id) {
             inner.granted.insert(connection_id);
@@ -406,6 +436,7 @@ pub async fn local_ai_complete(
 
         // The renderer supplies a stable id per PRMPTR session. OriginLM shares
         // its canonical transcript between sessions created with the same id.
+        one_off = conversation_id.as_deref().is_none_or(|id| id.trim().is_empty());
         let conversation = stable_conversation_id(conversation_id);
         let instructions = normalize_instructions(instructions);
         let existing = inner.conversations.get(&conversation).cloned();
@@ -511,7 +542,15 @@ pub async fn local_ai_complete(
         (session_id, conversation, after)
     };
 
+    let ready = began.elapsed();
     let result = pump_events(&state, &session_id, &mut cursor, &on_event).await;
+    // Timings only. The words stay out of the log.
+    log::info!(
+        "[local-ai] {} in {} ms, {} ms of it getting ready",
+        if result.is_ok() { "answered" } else { "failed" },
+        began.elapsed().as_millis(),
+        ready.as_millis()
+    );
 
     let mut guard = state.inner.lock().await;
     if let Some(inner) = guard.as_mut() {
@@ -519,7 +558,9 @@ pub async fn local_ai_complete(
             .conversations
             .get(&conversation)
             .is_some_and(|held| held.session_id == session_id);
-        if result.is_ok() && is_held {
+        // Nobody can come back to a one-off, so close it rather than leave its
+        // process running.
+        if result.is_ok() && is_held && !one_off {
             // The session stays open for this conversation's next turn.
             if let Some(held) = inner.conversations.get_mut(&conversation) {
                 held.busy = false;
@@ -665,6 +706,23 @@ mod tests {
         assert!(held.matches(&same));
         assert!(!held.matches(&other_model));
         assert!(!held.matches(&other_route));
+    }
+
+    #[test]
+    fn asks_for_low_effort_only_where_a_model_offers_it() {
+        let effort = |choices: Value| json!([{ "id": "reasoningEffort", "control": { "type": "select", "choices": choices } }]);
+        let snapshot = json!({ "models": [
+            { "id": "thinker", "routeId": "r", "options": effort(json!([{ "value": "low" }, { "value": "high" }])) },
+            { "id": "fixed", "routeId": "r", "options": effort(json!([{ "value": "high" }])) },
+            { "id": "plain", "routeId": "r" },
+        ]});
+        let pick = |id: &str| {
+            least_effort(&snapshot, &LocalAiSelection { route_id: "r".into(), model_id: id.into(), revision: "1".into() })
+        };
+        assert_eq!(pick("thinker"), BTreeMap::from([("reasoningEffort".to_string(), json!("low"))]));
+        assert!(pick("fixed").is_empty());
+        assert!(pick("plain").is_empty());
+        assert!(pick("missing").is_empty());
     }
 
     #[test]

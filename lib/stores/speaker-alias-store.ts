@@ -57,7 +57,7 @@ export function speakerAliasFor(aliases: Record<string, string>, speakerId: numb
 export function applySpeakerAliases(items: FeedItem[], aliases: Record<string, string>): FeedItem[] {
     if (Object.keys(aliases).length === 0) return items;
     return items.map((item) => {
-        if (item.deviceType !== "output") return item;
+        if (item.deviceType !== "output" || item.voice) return item;
         const alias = speakerAliasFor(aliases, item.speaker);
         return alias && alias !== item.speakerLabel ? { ...item, speakerLabel: alias } : item;
     });

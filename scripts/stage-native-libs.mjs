@@ -10,6 +10,7 @@
 // Run by `beforeBuildCommand` (and `npm run tauri:build`). It builds
 // sherpa-rs-sys first so its build script has downloaded the libraries even
 // on a clean checkout.
+import "./cargo-dirs.mjs";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -34,7 +35,8 @@ function buildSherpa() {
         const buildDir = join(tauriDir, "target", profile, "build");
         if (!existsSync(buildDir)) continue;
         for (const name of readdirSync(buildDir)) {
-            if (name.startsWith("sherpa-rs-sys-")) {
+            // Older Cargo: build/sherpa-rs-sys-<hash>. Newer: build/sherpa-rs-sys/<hash>.
+            if (name === "sherpa-rs-sys" || name.startsWith("sherpa-rs-sys-")) {
                 rmSync(join(buildDir, name), { recursive: true, force: true });
             }
         }

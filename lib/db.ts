@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from "dexie";
+import type { Attribution } from "@/lib/room/types";
 import type { SessionConfig } from "@/lib/types";
 
 export interface DBSession {
@@ -30,6 +31,8 @@ export interface DBFeedItem {
     source: string;
     windowName?: string;
     speaker?: number;
+    speakerLabel?: string;
+    voice?: Attribution;
     deviceType?: "input" | "output";
     isFinal?: boolean;
 }

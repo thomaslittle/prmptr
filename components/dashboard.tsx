@@ -10,7 +10,7 @@ const pillClass = (state: string, role: "you" | "them") => {
         ? "border-primary/45 bg-primary/10 text-primary"
         : "border-sky-400/45 bg-sky-400/10 text-sky-300";
     if (state === "muted") return "border-amber-400/45 bg-amber-400/10 text-amber-300";
-    if (state === "offline") return "border-destructive/40 bg-destructive/10 text-destructive/85";
+    if (state === "offline") return "border-border/70 bg-transparent text-muted-foreground/60";
     if (state === "no-device") return "border-border/80 bg-muted/20 text-muted-foreground/55";
     return "border-border/90 bg-background text-muted-foreground/75";
 };
@@ -18,7 +18,7 @@ const dotClass = (state: string) => {
     if (state === "active") return "bg-emerald-400 status-pulse";
     if (state === "muted") return "bg-amber-400";
     if (state === "no-device") return "bg-zinc-500";
-    if (state === "offline") return "bg-destructive/80";
+    if (state === "offline") return "bg-muted-foreground/40";
     return "bg-muted-foreground/60";
 };
 const shortState = (state: string) =>
@@ -117,6 +117,12 @@ import LiveFeed from "./live-feed";
 import AiResponse from "./ai-response";
 import SessionConfigPanel from "./session-config";
 import SettingsPanel from "./settings-panel";
+import { Room } from "./room/room";
+import { Deal, Setup } from "./room/setup";
+import { setPreference } from "@/lib/db";
+import { useRoomStore } from "@/lib/stores/room-store";
+import { useTeamStore } from "@/lib/stores/team-store";
+import { useVoicesStore } from "@/lib/stores/voices-store";
 import { Button } from "@/components/ui/button";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import {
@@ -170,6 +176,24 @@ export default function Dashboard() {
     } = useSessionHistory();
 
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const { view, setUp, agreedAt, set: setRoom } = useRoomStore();
+    const [askingDeal, setAskingDeal] = useState(false);
+    const [scene, setScene] = useState<string | null>(null);
+    const [roomRuns, setRoomRuns] = useState(0);
+    const clearTeam = useTeamStore((s) => s.clear);
+    const openScene = useCallback(
+        (id: string | null) => {
+            clearTeam();
+            setScene(id);
+        },
+        [clearTeam]
+    );
+    const openModelSettings = useCallback(() => {
+        void setPreference("settings-tab", "providers").finally(() => setSettingsOpen(true));
+    }, []);
+    const followVoices = useVoicesStore((s) => s.follow);
+    const resetVoices = useVoicesStore((s) => s.reset);
+    useEffect(() => followVoices(), [followVoices]);
     const [triggerCount, setTriggerCount] = useState(0);
     const [clearCount, setClearCount] = useState(0);
     const [sessionFeedItems, setSessionFeedItems] = useState<FeedItem[]>([]);
@@ -255,11 +279,13 @@ export default function Dashboard() {
             try {
                 await stopDirectDeepgramTranscription();
             } catch {}
+            // The lines those voices belonged to went with the old page.
+            await resetVoices().catch(() => {});
             setLocalWhisperRunning(false);
             setDirectDeepgramRunning(false);
         };
         void cleanup();
-    }, [mounted]);
+    }, [mounted, resetVoices]);
 
 
     // Auto-select default audio device on first launch
@@ -320,7 +346,7 @@ export default function Dashboard() {
                 const ttsEndpoint = s.ttsProvider === "local-sherpa"
                     ? LOCAL_SHERPA_TTS_ENDPOINT
                     : (s.ttsEndpoint?.trim() || "");
-                const speakText = toRealtimeSpeakText(entry.content);
+                const speakText = entry.spoken ?? toRealtimeSpeakText(entry.content);
                 if (ttsEndpoint && speakText) {
                     (async () => {
                         try {
@@ -379,9 +405,10 @@ export default function Dashboard() {
                 setSessionFeedItems(result.feedItems);
                 setIsLiveFeed(false);
                 setCurrentSessionId(id);
+                openScene(null);
             }
         },
-        [loadSession, setSessionConfig, setResponses, setCurrentSessionId]
+        [loadSession, setSessionConfig, setResponses, setCurrentSessionId, openScene]
     );
 
     const handleDeleteSession = useCallback(
@@ -555,8 +582,10 @@ export default function Dashboard() {
         clearResponses();
         setSessionFeedItems([]);
         localFeed.clear();
+        void resetVoices().catch(() => {});
+        openScene(null);
         setIsLiveFeed(true);
-    }, [setCurrentSessionId, clearResponses, localFeed]);
+    }, [setCurrentSessionId, clearResponses, localFeed, resetVoices, openScene]);
 
     const captureRunning = isLocalWhisper ? localWhisperRunning : isDirectDeepgram && directDeepgramRunning;
     const captureLoading = isLocalWhisper ? localWhisperLoading : isDirectDeepgram && directDeepgramLoading;
@@ -573,6 +602,15 @@ export default function Dashboard() {
     // Start/stop handler (used in header button) — mode-aware
     const handleToggle = useCallback(async () => {
         if (!isTauri()) return;
+        const starting = isLocalWhisper ? !localWhisperRunning : !directDeepgramRunning;
+        if (starting) {
+            // Nothing listens until they've said they'll tell people.
+            if (!useRoomStore.getState().agreedAt) {
+                setAskingDeal(true);
+                return;
+            }
+            openScene(null);
+        }
 
         if (isLocalWhisper) {
             if (localWhisperRunning) {
@@ -599,6 +637,7 @@ export default function Dashboard() {
                         muteInput: settings.muteInput,
                         muteOutput: settings.muteOutput,
                         glossary: glossaryLines(useSettingsStore.getState().settings.glossary),
+                        micIsMe: useRoomStore.getState().micIsMe,
                     });
                     setLocalWhisperRunning(true);
                     setIsLiveFeed(true);
@@ -644,7 +683,7 @@ export default function Dashboard() {
                 }
             }
         }
-    }, [isLocalWhisper, isDirectDeepgram, localWhisperRunning, directDeepgramRunning, settings.deepgramApiKey, settings.audioDevice, settings.outputDevice, settings.muteInput, settings.muteOutput, settings.localPreferGpu]);
+    }, [isLocalWhisper, isDirectDeepgram, localWhisperRunning, directDeepgramRunning, settings.deepgramApiKey, settings.audioDevice, settings.outputDevice, settings.muteInput, settings.muteOutput, settings.localPreferGpu, openScene]);
 
     // Live audio-activity: the backend emits per-channel levels while capturing,
     // independent of transcription finality, so "You"/"Them" show ACTIVE during
@@ -678,8 +717,14 @@ export default function Dashboard() {
 
     // Unified keyboard shortcuts (browser keydown + Tauri OS-level)
     useShortcutManager({
-        onAnalyze: useCallback(() => setTriggerCount((c) => c + 1), []),
-        onClear: useCallback(() => setClearCount((c) => c + 1), []),
+        onAnalyze: useCallback(() => {
+            if (useRoomStore.getState().view === "room") setRoomRuns((c) => c + 1);
+            else setTriggerCount((c) => c + 1);
+        }, []),
+        onClear: useCallback(() => {
+            if (useRoomStore.getState().view === "room") clearTeam();
+            else setClearCount((c) => c + 1);
+        }, [clearTeam]),
         onSettingsPanel: useCallback(() => setSettingsOpen((o) => !o), []),
     });
 
@@ -694,6 +739,19 @@ export default function Dashboard() {
     }, [configuredProviders, settings.apiKeys, localAiQuery.data]);
 
     const isLoading = captureLoading;
+    const showSetup = mounted && !setUp;
+    const inRoom = mounted && setUp && view === "room";
+    const covered = showSetup || inRoom;
+    // Analysis doesn't run by itself while the team is doing the listening.
+    const pausedConfig = useMemo(() => ({ ...sessionConfig, triggerMode: "manual" as const }), [sessionConfig]);
+    const addResponse = useSessionStore((s) => s.addResponse);
+    const handleRoomEntry = useCallback(
+        (entry: ResponseEntry) => {
+            addResponse(entry);
+            void handleResponseComplete(entry);
+        },
+        [addResponse, handleResponseComplete]
+    );
 
     // Status indicator dot color
     const statusDotClass = isLoading
@@ -708,7 +766,7 @@ export default function Dashboard() {
     const statusLabel = isLoading
         ? pendingAction === "stopping" ? "Stopping" : "Starting"
         : connectionStatus === "connected"
-            ? "Recording"
+            ? "Listening"
             : connectionStatus === "checking"
                 ? "Loading"
                 : "Idle";
@@ -774,10 +832,29 @@ export default function Dashboard() {
                 <div className="flex items-center gap-3">
                     <div className="flex items-center gap-1.5">
                         <LogoMark className="size-4 text-primary" />
-                        <span className="text-xs font-semibold tracking-[0.08em] text-foreground/90">
+                        <span className="text-xs font-semibold tracking-[0.08em] text-foreground/90 max-[819px]:sr-only">
                             PRMPTR
                         </span>
                     </div>
+
+                    {mounted && setUp && (
+                        <nav aria-label="View" className="flex h-11">
+                            {(["room", "analysis"] as const).map((v) => (
+                                <button
+                                    key={v}
+                                    type="button"
+                                    aria-current={view === v ? "page" : undefined}
+                                    onClick={() => setRoom({ view: v })}
+                                    className={cn(
+                                        "border-b px-3 text-[11px] outline-none transition-colors focus-visible:bg-foreground/5",
+                                        view === v ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+                                    )}
+                                >
+                                    {v === "room" ? "Room" : "Analysis"}
+                                </button>
+                            ))}
+                        </nav>
+                    )}
 
                     <div className="w-px h-4 bg-border" />
 
@@ -797,13 +874,18 @@ export default function Dashboard() {
 
                 {/* Actions */}
                 <div className="flex items-center gap-1.5">
-                    {mounted && isTauri() && (
+                    {inRoom && !scene && displayFeedItems.length > 0 && (
+                        <Button variant="ghost" size="xs" onClick={handleNewSession}>
+                            New session
+                        </Button>
+                    )}
+                    {mounted && setUp && isTauri() && (
                         <div className="flex items-center gap-1.5 mr-1">
                             <button
                                 type="button"
                                 onClick={() => handleMaskMute("input", !settings.muteInput)}
                                 className={cn(
-                                    "inline-flex h-[26px] w-[168px] items-center justify-between gap-1.5 border px-2 py-1 text-[10px] uppercase tracking-[0.08em] transition-colors",
+                                    "inline-flex h-[26px] w-[168px] max-[979px]:w-auto max-[979px]:[&>:last-child]:hidden items-center justify-between gap-1.5 border px-2 py-1 text-[10px] uppercase tracking-[0.08em] transition-colors",
                                     pillClass(inputState, "you")
                                 )}
                                 title={`You ${shortState(inputState)} • click to ${settings.muteInput ? "unmute" : "mute"}`}
@@ -822,7 +904,7 @@ export default function Dashboard() {
                                 type="button"
                                 onClick={() => handleMaskMute("output", !settings.muteOutput)}
                                 className={cn(
-                                    "inline-flex h-[26px] w-[168px] items-center justify-between gap-1.5 border px-2 py-1 text-[10px] uppercase tracking-[0.08em] transition-colors",
+                                    "inline-flex h-[26px] w-[168px] max-[979px]:w-auto max-[979px]:[&>:last-child]:hidden items-center justify-between gap-1.5 border px-2 py-1 text-[10px] uppercase tracking-[0.08em] transition-colors",
                                     pillClass(outputState, "them")
                                 )}
                                 title={`Them ${shortState(outputState)} • click to ${settings.muteOutput ? "unmute" : "mute"}`}
@@ -853,7 +935,7 @@ export default function Dashboard() {
                     )}
 
                     {/* Action button */}
-                    {mounted && isTauri() && (
+                    {mounted && setUp && isTauri() && (
                         <Button
                             variant={connectionStatus === "connected" ? "ghost" : "outline"}
                             size="xs"
@@ -883,10 +965,42 @@ export default function Dashboard() {
             </header>
 
             {/* Main Content — defer ResizablePanelGroup until mount to avoid hydration mismatch (react-resizable-panels uses useId) */}
-            <main className="flex-1 min-h-0">
+            <main className="relative flex-1 min-h-0">
+                {showSetup && (
+                    <div className="absolute inset-0 z-30 bg-background">
+                        <Setup
+                            session={sessionConfig}
+                            onSession={handleConfigChange}
+                            providers={providers}
+                            onSettings={openModelSettings}
+                            onDone={(id) => {
+                                setRoom({ setUp: true, view: "room" });
+                                openScene(id);
+                            }}
+                        />
+                    </div>
+                )}
+                {inRoom && (
+                    <div className="absolute inset-0 z-30 bg-background">
+                        <Room
+                            items={analysisFeedItems}
+                            live={isLiveFeed}
+                            listening={captureRunning}
+                            someoneTalking={levelActive && (inputActive || outputActive)}
+                            runCount={roomRuns}
+                            scene={scene}
+                            onScene={openScene}
+                            onStart={handleToggle}
+                            onSettings={openModelSettings}
+                            onEntry={handleRoomEntry}
+                        />
+                    </div>
+                )}
                 {!mounted ? (
                     <div className="flex h-full w-full" aria-hidden="true" />
                 ) : (
+                // Stays mounted under the Room: capture and the panel sizes live here.
+                <div className="h-full" inert={covered}>
                 <ResizablePanelGroup
                     orientation="horizontal"
                     defaultLayout={savedLayout}
@@ -962,7 +1076,7 @@ export default function Dashboard() {
                         )}
                         <AiResponse
                             feedItems={analysisFeedItems}
-                            sessionConfig={sessionConfig}
+                            sessionConfig={covered ? pausedConfig : sessionConfig}
                             apiKeys={settings.apiKeys}
                             lmstudioUrl={settings.lmstudioUrl}
                             triggerCount={triggerCount}
@@ -1004,8 +1118,31 @@ export default function Dashboard() {
                         />
                     </ResizablePanel>
                 </ResizablePanelGroup>
+                </div>
                 )}
             </main>
+
+            <Dialog open={askingDeal} onOpenChange={setAskingDeal}>
+                <DialogContent className="max-w-[640px]">
+                    <DialogHeader>
+                        <DialogTitle className="font-human text-[17px]">Before it listens</DialogTitle>
+                    </DialogHeader>
+                    <div className="px-8 pb-8 pt-4">
+                        <Deal />
+                        <Button
+                            size="lg"
+                            className="mt-7 px-4 text-[13px]"
+                            disabled={!agreedAt}
+                            onClick={() => {
+                                setAskingDeal(false);
+                                void handleToggle();
+                            }}
+                        >
+                            Start listening
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
 
             {/* Settings Dialog */}
             <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
@@ -1032,10 +1169,10 @@ export default function Dashboard() {
             {/* Footer — shortcut hints */}
             <footer className="flex items-center gap-5 px-4 h-7 border-t border-border text-[10px] text-muted-foreground/70 shrink-0 select-none">
                 {[
-                    { key: settings.shortcuts.analyze.label, action: "Analyze" },
+                    { key: settings.shortcuts.analyze.label, action: inRoom ? "Read the room" : "Analyze" },
                     { key: settings.shortcuts.clear.label, action: "Clear" },
                     { key: settings.shortcuts.settingsPanel.label, action: "Settings" },
-                ].map(({ key, action }) => (
+                ].filter((h) => !showSetup || h.action === "Settings").map(({ key, action }) => (
                     <span key={action} className="flex items-center gap-1.5">
                         <kbd className="px-1 py-px border border-border bg-muted/50 text-[9px] font-medium tracking-tight">
                             {key}

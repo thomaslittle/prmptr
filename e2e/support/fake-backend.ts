@@ -62,6 +62,10 @@ export interface FakeBackendConfig {
     localAiModels: LocalAiModelFixture[];
     /** Text `local_ai_complete` streams back, split into several deltas. */
     localAiReply: string;
+    /** Replies for calls whose instructions contain `match`, before falling back to `localAiReply`. */
+    localAiReplies: Array<{ match: string; reply: string }>;
+    /** Saved voices, as `people_list` returns them. */
+    people: Array<Record<string, unknown> & { id: string }>;
     /** Delay between streamed deltas, ms. */
     localAiDeltaDelayMs: number;
     /** What `capture_screenshot` returns (`null` makes it reject). */
@@ -120,6 +124,8 @@ export const DEFAULT_CONFIG: FakeBackendConfig = {
     },
     localAiModels: DEFAULT_LOCAL_AI_MODELS,
     localAiReply: "Sounds good. Ask about the timeline next.",
+    localAiReplies: [],
+    people: [],
     localAiDeltaDelayMs: 20,
     screenshotDataUrl: TINY_PNG_DATA_URL,
     secrets: null,
@@ -130,6 +136,8 @@ export const DEFAULT_CONFIG: FakeBackendConfig = {
 /** Serializable body of the init script; `config` is injected as its argument. */
 export function installFakeBackend(config: FakeBackendConfig): void {
     type Json = Record<string, unknown>;
+    type VoiceRow = Json & { id: number; name: string | null; isMe: boolean; personId: string | null };
+    type LineRow = { lineId: string; voiceId: number | null; maybeVoiceId: number | null; confidence: string; corrected: boolean };
     const state = {
         config,
         calls: [] as Array<{ cmd: string; args: Json }>,
@@ -148,6 +156,8 @@ export function installFakeBackend(config: FakeBackendConfig): void {
         },
         deepgramRunning: false,
         mutes: { input: false, output: false },
+        voices: [] as VoiceRow[],
+        voiceLines: [] as LineRow[],
         /** requestId → cancel hook for in-flight `local_ai_complete` calls. */
         localAiRunning: new Map<string, () => void>(),
     };
@@ -207,7 +217,9 @@ export function installFakeBackend(config: FakeBackendConfig): void {
         });
         try {
             let text = "";
-            for (const delta of splitIntoDeltas(state.config.localAiReply)) {
+            const asked = `${args.instructions ?? ""}\n${args.prompt}`;
+            const reply = state.config.localAiReplies.find((r) => asked.includes(r.match))?.reply ?? state.config.localAiReply;
+            for (const delta of splitIntoDeltas(reply)) {
                 await new Promise((r) => setTimeout(r, state.config.localAiDeltaDelayMs));
                 if (cancelled) throw "Cancelled";
                 text += delta;
@@ -349,6 +361,44 @@ export function installFakeBackend(config: FakeBackendConfig): void {
             case "get_local_activity":
                 return { input_level: 0, output_level: 0, input_muted: state.mutes.input, output_muted: state.mutes.output, running: state.localRunning };
 
+            // ── Voices (a stand-in: the matching itself is tested in Rust) ──
+            case "voices_state":
+                return voicesState();
+            case "voices_new_session":
+                state.voices = [];
+                state.voiceLines = [];
+                return voicesState();
+            case "voices_correct_line": {
+                const line = state.voiceLines.find((l) => l.lineId === args.lineId);
+                if (!line) throw "That line isn't in this session any more.";
+                const id = (args.voiceId as number | null) ?? newVoice();
+                Object.assign(line, { voiceId: id, maybeVoiceId: null, confidence: "sure", corrected: true });
+                return voicesState();
+            }
+            case "voices_describe": {
+                const v = findVoice(args.voiceId);
+                Object.assign(v, { name: args.name || null, relation: args.relation, notes: args.notes, isMe: args.isMe });
+                return voicesState();
+            }
+            case "voices_answer": {
+                const v = findVoice(args.voiceId);
+                if (args.yes) Object.assign(v, { name: (v.suggested as Json).name, personId: args.personId });
+                v.suggested = null;
+                return voicesState();
+            }
+            case "voices_remember": {
+                if (!args.agreed) throw "Ask them first. A voice is only saved with their yes.";
+                const v = findVoice(args.voiceId);
+                v.personId = `p${v.id}`;
+                state.config.people.push({ id: v.personId, name: v.name, isMe: v.isMe, relation: v.relation, notes: v.notes, agreedAt: "2026-01-02T00:00:00Z", usable: true });
+                return voicesState();
+            }
+            case "people_list":
+                return state.config.people;
+            case "people_forget":
+                state.config.people = args.personId ? state.config.people.filter((p) => p.id !== args.personId) : [];
+                return state.config.people;
+
             // ── Deepgram ──
             case "start_direct_deepgram_transcription":
                 state.deepgramRunning = true;
@@ -416,6 +466,37 @@ export function installFakeBackend(config: FakeBackendConfig): void {
         }
     }
 
+    function voicesState() {
+        return JSON.parse(JSON.stringify({ voices: state.voices, lines: state.voiceLines }));
+    }
+
+    function newVoice(): number {
+        const id = Math.max(0, ...state.voices.map((v) => v.id)) + 1;
+        state.voices.push({ id, name: null, isMe: false, relation: "", notes: "", personId: null, suggested: null, speechSecs: 12, canRemember: true });
+        return id;
+    }
+
+    function findVoice(id: unknown): VoiceRow {
+        const v = state.voices.find((x) => x.id === id);
+        if (!v) throw "That voice isn't in this session any more.";
+        return v;
+    }
+
+    /** What Rust does when somebody finishes a sentence. */
+    function hear(id: string, text: string, who: { voice?: number; maybe?: number; confidence: string; suggested?: Json; secs?: number }) {
+        for (const n of [who.voice, who.maybe]) while (n && !state.voices.some((v) => v.id === n)) newVoice();
+        if (who.voice && who.suggested) findVoice(who.voice).suggested = who.suggested;
+        if (who.voice && who.secs != null) findVoice(who.voice).speechSecs = who.secs;
+        const line = { lineId: id, voiceId: who.voice ?? null, maybeVoiceId: who.maybe ?? null, confidence: who.confidence, corrected: false };
+        state.voiceLines.push(line);
+        const known = who.confidence === "unsure" ? null : (who.voice ?? null);
+        emit("local-transcription", {
+            id, text, is_final: true, timestamp: new Date().toISOString(), device_type: "output",
+            speaker_id: known, speaker_label: known ? `Speaker ${known}` : null, voice: line, speech_secs: 2,
+        });
+        emit("voices-changed", voicesState());
+    }
+
     function overlaySnapshot(): Json {
         return {
             enabled: state.overlay.enabled,
@@ -461,6 +542,7 @@ export function installFakeBackend(config: FakeBackendConfig): void {
     w.__PRMPTR_E2E_NATIVE_FETCH__ = true;
     w.__e2e = {
         emit,
+        hear,
         calls: (cmd?: string) => (cmd ? state.calls.filter((c) => c.cmd === cmd) : state.calls),
         state: () => ({
             localRunning: state.localRunning,

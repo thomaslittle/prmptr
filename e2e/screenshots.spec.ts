@@ -1,46 +1,43 @@
-// Regenerates the landing-page screenshots from the real UI:
+// Retakes the pictures used by the README and landing page, from the real UI:
 //   SCREENSHOTS=1 npx playwright test e2e/screenshots.spec.ts
-import { anthropicStream, expect, test, transcript } from "./support/fixtures";
-import { sessionStorageFor } from "./support/seed";
+// Everyone in them is made up.
+import { expect, test } from "./support/fixtures";
+import { roomStorage, sessionStorageFor } from "./support/seed";
 
-test.skip(!process.env.SCREENSHOTS, "set SCREENSHOTS=1 to regenerate landing screenshots");
-
-test.use({
-    backendConfig: { secrets: { apiKeys: { anthropic: "sk-ant-demo" } } },
-    storage: sessionStorageFor({ provider: "anthropic", model: "claude-haiku-5-5" }),
-});
+test.skip(!process.env.SCREENSHOTS, "set SCREENSHOTS=1 to retake the pictures");
 
 const OUT = "public/screenshots";
+const model = sessionStorageFor({ provider: "anthropic", model: "claude-haiku-5-5" });
+test.use({ viewport: { width: 1920, height: 1080 } });
 
-test("landing screenshots", async ({ app, backend }) => {
-    await app.route("https://api.anthropic.com/v1/messages", (route) =>
-        route.fulfill({
-            status: 200,
-            headers: { "content-type": "text/event-stream" },
-            body: anthropicStream(
-                "**Answer:** Lead with the outcome — \"We cut onboarding from 9 days to 2.\" Then the how: one owner, one checklist, weekly review.\n\n**Comeback:** \"Happy to share the playbook — it fits on one slide.\""
-            ),
-        })
-    );
-    await app.goto("/");
-    await app.getByRole("button", { name: "Start" }).click();
-    const lines: Array<[string, "input" | "output"]> = [
-        ["Thanks for joining. Walk me through the biggest win on your last team.", "output"],
-        ["Sure — we rebuilt how new engineers ramp up.", "input"],
-        ["Interesting. What changed, concretely, and how did you measure it?", "output"],
-    ];
-    for (const [i, [text, device]] of lines.entries()) {
-        await backend.emit("local-transcription", transcript(`d${i}`, text, device));
-    }
-    await app.getByRole("button", { name: "Analyze" }).click();
-    await expect(app.getByText("fits on one slide", { exact: false })).toBeVisible();
-    await app.waitForTimeout(1500); // let entry animations settle
-    await app.screenshot({ path: `${OUT}/main.png` });
+test.describe("setup", () => {
+    test.use({ storage: { ...model, "prmptr-room": { state: { setUp: false }, version: 0 } } });
 
-    await app.getByRole("button", { name: "Settings" }).click();
-    await expect(app.getByRole("radiogroup", { name: "Speech model" })).toBeVisible();
-    await app.getByRole("dialog").screenshot({ path: `${OUT}/capture.png` });
+    test("setup and bot import", async ({ app }) => {
+        await app.goto("/");
+        await app.getByRole("radio", { name: /Witty motherfucker/ }).click();
+        await app.waitForTimeout(500);
+        await app.screenshot({ path: `${OUT}/setup.png` });
 
-    await app.getByRole("tab", { name: "TTS" }).click();
-    await app.getByRole("dialog").screenshot({ path: `${OUT}/voice.png` });
+        await app.getByRole("radio", { name: /Your own bot/ }).click();
+        await app.getByTestId("bot-files").setInputFiles([
+            { name: "SOUL.md", mimeType: "text/markdown", buffer: Buffer.from("- Name: Biscuit\n## Voice\n- Swears like a sailor, freely.\n- Short sentences.\n- Dry. Never explains the joke.\n## Boundaries\n- Never jokes about money.\n") },
+            { name: "USER.md", mimeType: "text/markdown", buffer: Buffer.from("- Sister Priya isn't speaking to me\n") },
+        ]);
+        await app.getByTestId("bot-learned").scrollIntoViewIfNeeded();
+        await app.waitForTimeout(500);
+        await app.screenshot({ path: `${OUT}/bot.png` });
+    });
+});
+
+test.describe("room", () => {
+    test.use({ storage: { ...model, ...roomStorage({ view: "room" }) } });
+
+    test("the dinner", async ({ app }) => {
+        await app.goto("/");
+        await app.getByRole("button", { name: /Your brother has a go/ }).click();
+        await expect(app.getByTestId("say")).toBeVisible({ timeout: 20_000 });
+        await app.waitForTimeout(800);
+        await app.screenshot({ path: `${OUT}/room.png` });
+    });
 });

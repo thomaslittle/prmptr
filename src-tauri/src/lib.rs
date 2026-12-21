@@ -15,6 +15,7 @@ use tauri::Manager;
 use transcription::transcript::TranscriptBuffer;
 use transcription::local_stream::LocalSttManager;
 use transcription::deepgram_stream::DirectDeepgramStreamManager;
+use transcription::voices::{self, VoiceStore};
 use session::manager::SessionManager;
 
 /// Windows launches from Explorer have no `HOME`. OriginLM's OpenCode adapter
@@ -63,6 +64,12 @@ pub fn run() {
             app.manage(local_ai::LocalAi::default());
             app.manage(overlay::OverlayManager::default());
 
+            let voices = Arc::new(VoiceStore::default());
+            if let Ok(dir) = app.path().app_data_dir() {
+                voices.open(dir.join("voices.json"));
+            }
+            app.manage(voices);
+
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 transcription::model_manager::cleanup_legacy_models(&handle)
@@ -96,6 +103,14 @@ pub fn run() {
             commands::update_direct_deepgram_transcription,
             commands::stop_direct_deepgram_transcription,
             commands::set_deepgram_mute,
+            voices::voices_state,
+            voices::voices_new_session,
+            voices::voices_correct_line,
+            voices::voices_describe,
+            voices::voices_answer,
+            voices::voices_remember,
+            voices::people_list,
+            voices::people_forget,
             local_ai::local_ai_models,
             local_ai::local_ai_complete,
             local_ai::local_ai_cancel,

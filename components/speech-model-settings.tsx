@@ -21,6 +21,8 @@ interface SpeechModelSettingsProps {
     onPreferGpuChange: (value: boolean) => void;
     glossary: string;
     onGlossaryChange: (value: string) => void;
+    /** Just the model list, for setup. */
+    modelsOnly?: boolean;
 }
 
 function formatSize(mb: number): string {
@@ -31,7 +33,7 @@ function formatSize(mb: number): string {
  * On-device speech model picker. Models are GGUF files run by transcribe.cpp
  * and downloaded on demand (pinned + SHA-256 verified by the Rust backend).
  */
-export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, onGlossaryChange }: SpeechModelSettingsProps) {
+export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, onGlossaryChange, modelsOnly }: SpeechModelSettingsProps) {
     const queryClient = useQueryClient();
     const [progress, setProgress] = useState<Record<string, SttModelDownloadProgress>>({});
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -99,7 +101,7 @@ export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, on
 
     if (!isTauri()) {
         return (
-            <p className="text-[10px] text-muted-foreground/70" data-testid="stt-desktop-only">
+            <p className="text-[12px] text-muted-foreground/70" data-testid="stt-desktop-only">
                 Speech models are managed by the PRMPTR desktop app.
             </p>
         );
@@ -113,9 +115,9 @@ export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, on
     return (
         <div className="space-y-2" data-testid="stt-model-settings">
             <div>
-                <span className="text-[10px] text-foreground/60 font-medium mb-1 block">Speech model</span>
+                <span className="text-[12px] text-foreground/60 font-medium mb-1 block">Speech model</span>
                 {modelsQuery.isLoading ? (
-                    <p className="text-[10px] text-muted-foreground flex items-center gap-1">
+                    <p className="text-[12px] text-muted-foreground flex items-center gap-1">
                         <CircleNotch className="size-3 animate-spin" /> Loading models…
                     </p>
                 ) : (
@@ -140,7 +142,7 @@ export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, on
                                             onClick={() => select(model)}
                                             className="min-w-0 flex-1 text-left disabled:cursor-default"
                                         >
-                                            <span className="flex items-center gap-1.5 text-[11px] font-medium text-foreground/85">
+                                            <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground/85">
                                                 {model.name}
                                                 {model.recommended && (
                                                     <span className="rounded-sm bg-primary/15 px-1 py-px text-[8px] uppercase tracking-wide text-primary">
@@ -151,7 +153,7 @@ export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, on
                                                     <CheckCircle weight="fill" className="size-3 text-primary" aria-label="Active" />
                                                 )}
                                             </span>
-                                            <span className="block text-[9px] text-muted-foreground/70">
+                                            <span className="block text-[11px] text-muted-foreground/70">
                                                 {model.description} · {model.languages} · {formatSize(model.size_mb)}
                                             </span>
                                         </button>
@@ -184,25 +186,25 @@ export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, on
                                                     style={{ width: `${Math.min(100, p.percent)}%` }}
                                                 />
                                             </div>
-                                            <p className="mt-0.5 text-[9px] text-muted-foreground/70">{p.stage}</p>
+                                            <p className="mt-0.5 text-[11px] text-muted-foreground/70">{p.stage}</p>
                                         </div>
                                     )}
-                                    {error && <p className="mt-1 text-[9px] text-destructive">{error}</p>}
+                                    {error && <p className="mt-1 text-[11px] text-destructive">{error}</p>}
                                 </li>
                             );
                         })}
                     </ul>
                 )}
                 {needsDownload && (
-                    <p className="mt-1 text-[9px] text-amber-400/90" data-testid="stt-needs-download">
+                    <p className="mt-1 text-[11px] text-amber-400/90" data-testid="stt-needs-download">
                         Download {selected.name} to start local transcription.
                     </p>
                 )}
             </div>
 
-            <div className="rounded-sm border border-border bg-background/40 p-2">
-                <label htmlFor="stt-glossary" className="flex items-center justify-between text-[10px] font-medium text-foreground/70">
-                    <span>Glossary — names &amp; terms</span>
+            {!modelsOnly && <><div className="rounded-sm border border-border bg-background/40 p-2">
+                <label htmlFor="stt-glossary" className="flex items-center justify-between text-[12px] font-medium text-foreground/70">
+                    <span>Glossary: names &amp; terms</span>
                     <span className="font-normal text-muted-foreground/60">{glossaryTerms(glossary).length}/{MAX_GLOSSARY_TERMS}</span>
                 </label>
                 <textarea
@@ -215,7 +217,7 @@ export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, on
                     aria-describedby="stt-glossary-help"
                     className="mt-1 w-full resize-y rounded-sm border border-border bg-background/60 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-foreground placeholder:text-muted-foreground/40 focus-visible:outline-2 focus-visible:outline-ring"
                 />
-                <p id="stt-glossary-help" className="mt-1 text-[9px] leading-relaxed text-muted-foreground/70">
+                <p id="stt-glossary-help" className="mt-1 text-[11px] leading-relaxed text-muted-foreground/70">
                     One per line. Add what it&apos;s misheard as after <code>=</code> to always correct it. Applies the next time you press
                     Start, and to suggestions right away.
                 </p>
@@ -224,10 +226,10 @@ export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, on
             <div className="rounded-sm border border-border bg-background/40 p-2">
                 <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                        <span className="flex items-center gap-1 text-[10px] text-foreground/70">
+                        <span className="flex items-center gap-1 text-[12px] text-foreground/70">
                             <Lightning className="size-3" /> GPU acceleration
                         </span>
-                        <p className="text-[9px] text-muted-foreground/60" data-testid="stt-gpu-message">
+                        <p className="text-[11px] text-muted-foreground/60" data-testid="stt-gpu-message">
                             {gpu?.message ?? "Checking compute devices…"}
                         </p>
                     </div>
@@ -242,6 +244,7 @@ export function SpeechModelSettings({ preferGpu, onPreferGpuChange, glossary, on
                     </Button>
                 </div>
             </div>
+            </>}
         </div>
     );
 }

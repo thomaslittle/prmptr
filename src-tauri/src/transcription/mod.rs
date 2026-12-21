@@ -5,4 +5,4 @@ pub mod conditioner;
 pub mod vad;
 pub mod deepgram_stream;
 pub mod model_manager;
-pub mod speaker;
+pub mod voices;

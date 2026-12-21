@@ -30,6 +30,8 @@ export interface LlmCall {
      */
     conversationId?: string;
     imageDataUrl?: string;
+    /** Someone's waiting to speak: ask an AI app for its least thinking. */
+    quick?: boolean;
     maxTokens?: number;
     temperature?: number;
 }
@@ -162,6 +164,7 @@ async function streamLocalAi(
                 instructions: call.systemPrompt,
                 conversationId: call.conversationId ?? null,
                 requestId,
+                quick: call.quick,
                 imageDataUrl: route.supportsImageInput === true && call.imageDataUrl ? call.imageDataUrl : null,
             },
             (delta) => {

@@ -11,6 +11,7 @@ import {
     listSystemAudioDevices,
     listTtsVoicesViaTauri,
 } from "@/lib/tauri";
+import { PeopleSettings } from "@/components/room/people-settings";
 import { SpeechModelSettings } from "@/components/speech-model-settings";
 import {
     Eye,
@@ -41,7 +42,7 @@ import { getPreference, setPreference } from "@/lib/db";
 import { groupLocalAiModels, useLocalAiModels } from "@/lib/use-local-ai-models";
 
 const SETTINGS_TAB_KEY = "settings-tab";
-const SETTINGS_TABS = ["capture", "providers", "voice", "shortcuts"] as const;
+const SETTINGS_TABS = ["capture", "people", "providers", "voice", "shortcuts"] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 type CloudProvider = Exclude<LLMProvider, "lmstudio" | "local-ai">;
@@ -437,6 +438,9 @@ export default memo(function SettingsPanel({
                     <TabsTrigger value="capture" className="rounded-none border-b-2 border-transparent data-active:border-primary">
                         Capture & Voice
                     </TabsTrigger>
+                    <TabsTrigger value="people" className="rounded-none border-b-2 border-transparent data-active:border-primary">
+                        People
+                    </TabsTrigger>
                     <TabsTrigger value="providers" className="rounded-none border-b-2 border-transparent data-active:border-primary">
                         Providers & Models
                     </TabsTrigger>
@@ -696,6 +700,10 @@ export default memo(function SettingsPanel({
                         </div>
                     </SectionCard>
 
+                </TabsContent>
+
+                <TabsContent value="people" className="mt-6 overflow-y-auto min-h-0">
+                    <PeopleSettings />
                 </TabsContent>
 
                 <TabsContent value="providers" className="mt-4 space-y-5 overflow-y-auto min-h-0">

@@ -1,9 +1,4 @@
-/* Hallmark · audit+update · genre: atmospheric · theme: custom (studied from the PRMPTR app)
- * vibe: "warm dark console, amber signal"
- * paper oklch(0.225 0.004 60) · accent oklch(0.78 0.155 65) amber · Outfit + JetBrains Mono
- * axes: dark / geometric-sans / warm
- * pre-emit critique: P4 H4 E4 S5 R4 V4
- */
+/* Landing page. Warm dark console, amber signal, Outfit and JetBrains Mono. */
 
 /* ── Tokens (every colour on the page references one of these) ── */
 .prmptr-page {
@@ -28,7 +23,7 @@
   --color-accent-tint: oklch(0.78 0.155 65 / 12%);
   --color-accent-glow: oklch(0.83 0.16 82 / 45%);
   --color-accent-deep: oklch(0.7 0.18 50 / 70%);
-  --color-signal: oklch(0.785 0.155 65); /* hero / CTA band — the brand amber (#faa038) */
+  --color-signal: oklch(0.785 0.155 65); /* hero / CTA band, the brand amber (#faa038) */
   --color-on-signal: oklch(0.16 0.012 55);
   --color-on-signal-soft: oklch(0.16 0.012 55 / 55%);
   --color-on-signal-faint: oklch(0.16 0.012 55 / 8%);
@@ -53,16 +48,6 @@ body:has(.prmptr-page) {
 
 .prmptr-page .font-mono {
   font-family: var(--font-mono);
-}
-
-/* Inset "groove" under hairline rules — the console look. */
-.groove { box-shadow: inset 0 1px 0 var(--color-groove), inset 0 -1px 0 var(--color-groove), inset 1px 0 0 var(--color-groove), inset -1px 0 0 var(--color-groove); }
-.groove-t { box-shadow: inset 0 1px 0 var(--color-groove); }
-.groove-b { box-shadow: inset 0 -1px 0 var(--color-groove); }
-.groove-x { box-shadow: inset 1px 0 0 var(--color-groove), inset -1px 0 0 var(--color-groove); }
-
-.cc-glow {
-  text-shadow: 0 2px 6px oklch(0 0 0 / 25%), 0 0 20px var(--color-accent-tint);
 }
 
 .prmptr-signal-band {
@@ -103,11 +88,7 @@ body:has(.prmptr-page) {
   pointer-events: none;
 }
 
-/* Chamfered shapes — the brand's one structural signature. */
-.prmptr-cut-card-inner { clip-path: polygon(0 0, 100% 0, 100% calc(100% - 19px), calc(100% - 19px) 100%, 0 100%); }
-.prmptr-small-cut { clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); }
-.prmptr-small-cut-inner { clip-path: polygon(0 0, 100% 0, 100% calc(100% - 13px), calc(100% - 13px) 100%, 0 100%); }
-
+/* Chamfered shapes: the brand's one structural signature. */
 .prmptr-cut-button-wrap {
   clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
   transition: transform 0.5s var(--ease-out);
@@ -120,57 +101,14 @@ body:has(.prmptr-page) {
   transition: background-color 0.45s var(--ease-out), color 0.45s var(--ease-out);
 }
 
-.prmptr-nav-button-wrap {
-  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
-  transition: transform 0.45s var(--ease-out);
-}
-.prmptr-nav-button-wrap:hover { transform: translateY(-1.5px); }
-.prmptr-nav-button-wrap:active { transform: translateY(0) scale(0.99); }
-
-.prmptr-nav-button {
-  clip-path: polygon(0 0, calc(100% - 11px) 0, 100% 11px, 100% 100%, 11px 100%, 0 calc(100% - 11px));
-  transition: background-color 0.45s var(--ease-out), color 0.45s var(--ease-out);
-}
-
-/* Duplex helix: the two capture channels, "You" and "Them". */
-.duplex-helix-a { background: var(--color-accent); box-shadow: 0 0 12px var(--color-accent-glow); }
-.duplex-helix-b { background: var(--color-accent-deep); box-shadow: 0 0 10px var(--color-accent-tint); }
-
-@keyframes duplexHelixA {
-  0%, 100% { transform: translate(-50%, calc(var(--amplitude, 30px) * -1)) scale(0.65); opacity: 0.4; }
-  25% { transform: translate(-50%, 0) scale(1.15); opacity: 1; }
-  50% { transform: translate(-50%, var(--amplitude, 30px)) scale(0.65); opacity: 0.4; }
-  75% { transform: translate(-50%, 0) scale(0.38); opacity: 0.18; }
-}
-@keyframes duplexHelixB {
-  0%, 100% { transform: translate(-50%, var(--amplitude, 30px)) scale(0.65); opacity: 0.3; }
-  25% { transform: translate(-50%, 0) scale(0.38); opacity: 0.18; }
-  50% { transform: translate(-50%, calc(var(--amplitude, 30px) * -1)) scale(0.65); opacity: 0.45; }
-  75% { transform: translate(-50%, 0) scale(1.1); opacity: 0.95; }
-}
-.duplex-helix-a.is-active { animation: duplexHelixA 2.1s var(--ease-in-out) var(--phase, 0s) infinite; }
-.duplex-helix-b.is-active { animation: duplexHelixB 2.1s var(--ease-in-out) var(--phase, 0s) infinite; }
-
 @keyframes prmptr-rise {
   from { opacity: 0; transform: translateY(20px); }
   to { opacity: 1; transform: translateY(0); }
-}
-@keyframes prmptr-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
 }
 
 .prmptr-rise { opacity: 0; animation: prmptr-rise 0.7s var(--ease-out) forwards; }
 .prmptr-rise-delay-1 { animation-delay: 110ms; }
 .prmptr-rise-delay-2 { animation-delay: 200ms; }
-.prmptr-pulse { animation: prmptr-pulse 1.6s var(--ease-in-out) infinite; }
-
-.prmptr-reveal {
-  opacity: 0;
-  transform: translateY(20px);
-  transition: opacity 0.6s var(--ease-out), transform 0.6s var(--ease-out);
-}
-.prmptr-reveal[data-visible="true"] { opacity: 1; transform: translateY(0); }
 
 /* Long display words wrap instead of overflowing narrow screens. */
 .prmptr-page h1,
@@ -187,7 +125,6 @@ body:has(.prmptr-page) {
     animation: none !important;
     transition-duration: 0.01ms !important;
   }
-  .prmptr-reveal,
   .prmptr-rise {
     opacity: 1 !important;
     transform: none !important;
